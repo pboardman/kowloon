@@ -22,6 +22,7 @@ type Terminal struct {
 	Name      string   `json:"name,omitempty"`
 	Title     string   `json:"title,omitempty"`
 	ActiveRun *run     `json:"active_run,omitempty"`
+	agentRank int
 	Status
 
 	completion turnCompletion

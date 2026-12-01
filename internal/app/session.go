@@ -23,6 +23,7 @@ import (
 // prompts, environment variables, and setup approvals are not part of this file.
 type savedPane struct {
 	Name         string `json:",omitempty"`
+	AgentRank    int    `json:",omitempty"`
 	ID           string
 	CWD          string
 	Status       Status
@@ -103,6 +104,7 @@ func (w *workspace) saveLocked() error {
 			ClaudePane:   t.claudePane,
 			ManualClaude: !t.claudePane && t.term.hasAgent() && t.term.Program == "claude",
 			ManualCodex:  t.term.Program == "codex",
+			AgentRank:    t.term.agentRank,
 		}
 		if a := t.agent; a != nil {
 			p.AgentDir = filepath.Base(a.dir)
@@ -249,6 +251,7 @@ func (w *workspace) adoptPanes(s savedSession) (map[string]string, error) {
 				return nil, err
 			}
 		}
+		t.term.agentRank = p.AgentRank
 		w.terms[id] = t
 		ids[id] = id
 		if f[1] == window {
@@ -289,6 +292,7 @@ func (w *workspace) restorePanes(s savedSession) (map[string]string, error) {
 			return nil, err
 		}
 		w.terms[term.ID].term.Name = p.Name
+		w.terms[term.ID].term.agentRank = p.AgentRank
 		if p.ID != "" {
 			ids[p.ID] = term.ID
 		}

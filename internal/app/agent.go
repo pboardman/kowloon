@@ -222,6 +222,9 @@ func (w *workspace) submitPrompt(ctx context.Context, in promptArgs) (run, error
 	r := run{ID: ack.Turn.ID, Terminal: in.ID, Thread: state.ThreadID, Status: "accepted", Revision: 1, requestID: in.RequestID, promptHash: digest}
 	w.mu.Lock()
 	a.active = r.ID
+	if t := w.terms[in.ID]; t != nil {
+		t.term.completion = turnInProgress
+	}
 	w.runs[r.ID] = r
 	w.notify()
 	w.saveLocked()
@@ -249,6 +252,13 @@ func (w *workspace) recordRun(a *codexAgent, r run, state string, final bool) {
 	}
 	if final {
 		if a.active == r.ID {
+			if t := w.terms[r.Terminal]; t != nil && t.term.hasAgent() {
+				if state == "finished" && t.term.completion != turnRead {
+					t.term.completion = turnUnread
+				} else if state != "finished" {
+					t.term.completion = noTurn
+				}
+			}
 			a.active = ""
 		}
 		w.pastRuns = append(w.pastRuns, r.ID)

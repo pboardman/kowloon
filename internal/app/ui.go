@@ -13,16 +13,15 @@ import (
 )
 
 const (
-	themeRed    = "\x1b[38;5;203m"
-	headerColor = "\x1b[1m" + themeRed
-	divider     = "\x1b[38;5;239m"
-	muted       = "\x1b[38;5;246m"
-	accent      = "\x1b[1;38;5;79m"
-	title       = "\x1b[1;38;5;252m"
-	amber       = "\x1b[1;38;5;221m"
-	red         = "\x1b[1;38;5;210m"
-	blue        = "\x1b[1;38;5;117m"
-	reset       = "\x1b[0m"
+	themeRed = "\x1b[38;5;203m"
+	divider  = "\x1b[38;5;239m"
+	muted    = "\x1b[38;5;246m"
+	accent   = "\x1b[1;38;5;79m"
+	title    = "\x1b[1;38;5;252m"
+	amber    = "\x1b[1;38;5;221m"
+	red      = "\x1b[1;38;5;210m"
+	blue     = "\x1b[1;38;5;117m"
+	reset    = "\x1b[0m"
 )
 
 type row struct {
@@ -36,6 +35,7 @@ type ui struct {
 	menuX, menuY                             int
 	rows                                     []row
 	active, mode, entry, notice, path, id    string
+	themeColor                               themeColor
 	reveal, agentMode, agentBell             bool
 	pressed                                  tea.MouseButton
 }
@@ -48,7 +48,12 @@ func clean(s string) string {
 		return r
 	}, s)
 }
-func newUI(w *workspace) *ui { u := &ui{w: w, width: w.width, height: 24}; u.rebuild(); return u }
+func newUI(w *workspace) *ui {
+	color, err := w.p.loadThemeColor()
+	u := &ui{w: w, width: w.width, height: 24, themeColor: color}
+	u.report(err)
+	return u
+}
 func pulse() tea.Cmd {
 	return tea.Tick(600*time.Millisecond, func(t time.Time) tea.Msg { return tick(t) })
 }
@@ -120,12 +125,12 @@ func terminalRow(t Terminal, active, indent, name string) row {
 	return row{key: t.ID, path: t.Checkout.Path, id: t.ID, customName: t.Name, prefix: marker + indent + icon + " ", label: name, style: color}
 }
 
-func (r row) renderLabel() string {
+func (r row) renderLabel(repoColor string) string {
 	label := clean(r.label)
 	if r.repo == "" {
 		return r.prefix + label
 	}
-	repo := themeRed + clean(r.repo) + r.style
+	repo := repoColor + clean(r.repo) + r.style
 	if r.linkedWorktree {
 		return r.prefix + label + " (" + repo + ")"
 	}
@@ -158,7 +163,7 @@ func autoSidebarWidth(s Snapshot, windowWidth int) int {
 	width := 28
 	if s.AgentMode {
 		for _, r := range agentRows(s) {
-			width = max(width, ansi.StringWidth(r.renderLabel())+1, ansi.StringWidth(r.detail)+1)
+			width = max(width, ansi.StringWidth(r.renderLabel(""))+1, ansi.StringWidth(r.detail)+1)
 		}
 	} else {
 		for _, c := range s.Checkouts {
@@ -375,6 +380,24 @@ func (u *ui) copyKey() {
 	}
 	u.notice = "Copied to tmux clipboard"
 }
+func (u *ui) editThemeColor() {
+	u.mode = "color"
+	u.entry = u.themeColor.hex()
+	u.notice = ""
+}
+
+func (u *ui) saveThemeColor() error {
+	color, err := parseThemeColor(u.entry)
+	if err != nil {
+		return err
+	}
+	if err := writePrivate(u.w.p.themeColorPath(), []byte(color.hex()+"\n")); err != nil {
+		return err
+	}
+	u.themeColor = color
+	return nil
+}
+
 func (u *ui) key(k tea.KeyMsg) {
 	key := k.String()
 	// The tmux prefix binding forwards F12 so it cannot type into a branch prompt.
@@ -387,7 +410,11 @@ func (u *ui) key(k tea.KeyMsg) {
 		return
 	}
 	if key == "esc" {
-		u.mode = ""
+		if u.mode == "color" {
+			u.mode = "settings"
+		} else {
+			u.mode = ""
+		}
 		u.notice = ""
 		u.reveal = false
 		return
@@ -395,6 +422,8 @@ func (u *ui) key(k tea.KeyMsg) {
 	switch u.mode {
 	case "settings":
 		switch key {
+		case "t":
+			u.editThemeColor()
 		case "b":
 			u.report(u.w.setAgentBell(!u.agentBell))
 		case "r":
@@ -424,7 +453,7 @@ func (u *ui) key(k tea.KeyMsg) {
 			u.mode = ""
 		}
 		return
-	case "tree", "rename":
+	case "tree", "rename", "color":
 		switch key {
 		case "ctrl+u":
 			u.entry = ""
@@ -435,13 +464,18 @@ func (u *ui) key(k tea.KeyMsg) {
 			}
 		case "enter":
 			var err error
-			if u.mode == "rename" {
+			next := ""
+			switch u.mode {
+			case "rename":
 				err = u.w.renameTerm(u.id, u.entry)
-			} else {
+			case "color":
+				err = u.saveThemeColor()
+				next = "settings"
+			case "tree":
 				_, err = u.w.addTree(u.path, u.entry)
 			}
 			if err == nil {
-				u.mode = ""
+				u.mode = next
 			}
 			u.report(err)
 		default:
@@ -531,9 +565,11 @@ func (u *ui) mouse(m tea.MouseMsg) {
 		switch m.Y {
 		case 1:
 			u.report(u.w.setAgentBell(!u.agentBell))
-		case 3:
-			u.reveal = !u.reveal
+		case 2:
+			u.editThemeColor()
 		case 4:
+			u.reveal = !u.reveal
+		case 5:
 			u.copyKey()
 		case u.height - 1:
 			u.mode = ""
@@ -548,9 +584,9 @@ func (u *ui) mouse(m tea.MouseMsg) {
 			u.mode = ""
 		}
 		return
-	case "tree", "rename":
+	case "tree", "rename", "color":
 		if m.Y == u.height-1 {
-			u.mode = ""
+			u.key(tea.KeyMsg{Type: tea.KeyEsc})
 		}
 		return
 	}
@@ -659,7 +695,8 @@ func (u *ui) View() string {
 		}
 	}
 	put := func(y int, s, color string) { putStyled(y, clean(s), color) }
-	put(0, " KOWLOON"+strings.Repeat(" ", u.newButtonColumn()-len(" KOWLOON"))+"+ New ", headerColor)
+	foreground := u.themeColor.foreground()
+	put(0, " KOWLOON"+strings.Repeat(" ", u.newButtonColumn()-len(" KOWLOON"))+"+ New ", "\x1b[1m"+foreground)
 	put(1, strings.Repeat("─", u.width), muted)
 	noticeY := u.height - 2
 	switch u.mode {
@@ -670,14 +707,15 @@ func (u *ui) View() string {
 			bell = "On"
 		}
 		put(1, " [b] Agent bell: "+bell, title)
-		put(2, " MCP key", accent)
+		putStyled(2, " [t] Theme color: "+u.themeColor.hex()+" "+foreground+"●", title)
+		put(3, " MCP key", accent)
 		show := "Reveal key"
 		if u.reveal {
 			show = "Hide key"
 		}
-		put(3, " [r] "+show, title)
-		put(4, " [c] Copy key", title)
-		y := 5
+		put(4, " [r] "+show, title)
+		put(5, " [c] Copy key", title)
+		y := 6
 		if u.reveal {
 			for _, part := range chunks(u.w.key, max(1, u.width-2)) {
 				put(y, " "+part, title)
@@ -690,9 +728,13 @@ func (u *ui) View() string {
 			put(y+i+1, " "+part, muted)
 		}
 		put(u.height-1, " Esc  Back", muted)
-	case "tree", "rename":
+	case "tree", "rename", "color":
 		heading, field, submit := " Create worktree", " Branch name", " Enter  Open"
-		if u.mode == "rename" {
+		switch u.mode {
+		case "color":
+			heading, field, submit = " Theme color", " Hex color (#RRGGBB)", " Enter  Save"
+			put(8, " Blank restores "+defaultThemeColor.hex(), muted)
+		case "rename":
 			heading, field, submit = " Rename terminal", " Terminal name", " Enter  Save"
 		}
 		put(0, heading, accent)
@@ -727,7 +769,7 @@ func (u *ui) View() string {
 			if i == u.cursor {
 				background = "\x1b[48;5;237m"
 			}
-			putStyled(y, r.renderLabel(), r.style+background)
+			putStyled(y, r.renderLabel(foreground), r.style+background)
 			if r.detail != "" && y+1 < u.footerDividerY() {
 				put(y+1, r.detail, muted+background)
 			}

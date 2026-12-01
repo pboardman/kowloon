@@ -176,13 +176,13 @@ func TestRepositoryTerminalAlignment(t *testing.T) {
 		{ID: "%4", Checkout: tree, Program: "codex", Status: Status{State: "blocked", Reason: "permission"}},
 	}}
 	rows := repositoryRows(s)
-	if got, want := rows[0].renderLabel(), "▾ "+themeRed+"kowloon"+title+"  · main"; got != want {
+	if got, want := rows[0].renderLabel(themeRed), "▾ "+themeRed+"kowloon"+title+"  · main"; got != want {
 		t.Fatalf("repository header = %q, want %q", got, want)
 	}
 	var labels []string
 	for _, r := range rows {
 		if r.id != "" {
-			labels = append(labels, r.renderLabel())
+			labels = append(labels, r.renderLabel(themeRed))
 		}
 	}
 	want := []string{"     bash", "›  ● CO · Review tests", "       fish", "     ! CO"}
@@ -215,17 +215,17 @@ func TestAgentModeRows(t *testing.T) {
 		if term.Checkout == tree {
 			wantName = "queue (kowloon)"
 		}
-		if r.id != fmt.Sprintf("%%%d", i+2) || r.path != term.Checkout.Path || !strings.HasSuffix(ansi.Strip(r.renderLabel()), icon+" "+wantName) || strings.TrimSpace(r.detail) != term.Checkout.Branch {
+		if r.id != fmt.Sprintf("%%%d", i+2) || r.path != term.Checkout.Path || !strings.HasSuffix(ansi.Strip(r.renderLabel(themeRed)), icon+" "+wantName) || strings.TrimSpace(r.detail) != term.Checkout.Branch {
 			t.Fatalf("agent row: %+v", r)
 		}
-		if strings.Contains(r.renderLabel(), r.id) || !strings.Contains(r.renderLabel(), themeRed+"kowloon"+r.style) {
-			t.Fatalf("unexpected repository label: %q", r.renderLabel())
+		if strings.Contains(r.renderLabel(themeRed), r.id) || !strings.Contains(r.renderLabel(themeRed), themeRed+"kowloon"+r.style) {
+			t.Fatalf("unexpected repository label: %q", r.renderLabel(themeRed))
 		}
 	}
 	w.terms["%2"].term.State = "shell"
 	w.terms[w.active].term.State = "done"
 	u.rebuild()
-	if u.selected().id != w.active || !strings.Contains(ansi.Strip(u.selected().renderLabel()), "✓ queue (kowloon)") || u.rows[0].id == "%2" {
+	if u.selected().id != w.active || !strings.Contains(ansi.Strip(u.selected().renderLabel(themeRed)), "✓ queue (kowloon)") || u.rows[0].id == "%2" {
 		t.Fatal(u.rows)
 	}
 	u.key(toggle)
@@ -303,7 +303,7 @@ func TestRenameWorktreeInAgentMode(t *testing.T) {
 		if name == "" {
 			want = "queue (kowloon)"
 		}
-		if got := ansi.Strip(u.selected().renderLabel()); !strings.HasSuffix(got, "● "+want) {
+		if got := ansi.Strip(u.selected().renderLabel(themeRed)); !strings.HasSuffix(got, "● "+want) {
 			t.Fatalf("renamed worktree row = %q, want suffix %q", got, want)
 		}
 	}

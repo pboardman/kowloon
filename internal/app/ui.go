@@ -129,9 +129,6 @@ func (r row) renderLabel() string {
 	if r.linkedWorktree {
 		return r.prefix + label + " (" + repo + ")"
 	}
-	if label != "" {
-		label = " · " + label
-	}
 	return r.prefix + repo + label
 }
 
@@ -146,6 +143,8 @@ func agentRows(s Snapshot) []row {
 		if t.Checkout.Path != "" && t.Checkout.Repo != "" && t.Checkout.Path != t.Checkout.Repo {
 			r.linkedWorktree = true
 			r.label = cmp.Or(t.Name, filepath.Base(t.Checkout.Path))
+		} else if r.label != "" {
+			r.label = " · " + r.label
 		}
 		if t.Checkout.Branch != "" {
 			r.detail = "    " + t.Checkout.Branch
@@ -179,11 +178,11 @@ func repositoryRows(s Snapshot) []row {
 	for _, c := range s.Checkouts {
 		if c.Repo != last {
 			last = c.Repo
-			label := "▾ " + filepath.Base(c.Repo)
+			header := row{key: "repo:" + c.Repo, path: c.Repo, prefix: "▾ ", repo: filepath.Base(c.Repo), style: title}
 			if c.Path == c.Repo && c.Branch != "" {
-				label += "  · " + c.Branch
+				header.label = "  · " + c.Branch
 			}
-			rows = append(rows, row{key: "repo:" + c.Repo, path: c.Repo, label: label, style: title})
+			rows = append(rows, header)
 		}
 		indent := "  "
 		if c.Path != c.Repo {

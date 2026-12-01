@@ -167,7 +167,7 @@ func TestMCPAuth(t *testing.T) {
 }
 
 func TestRepositoryTerminalAlignment(t *testing.T) {
-	repo := Checkout{Repo: "/src/kowloon", Path: "/src/kowloon"}
+	repo := Checkout{Repo: "/src/kowloon", Path: "/src/kowloon", Branch: "main"}
 	tree := Checkout{Repo: repo.Path, Path: "/trees/topic", Branch: "topic"}
 	s := Snapshot{Active: "%2", Checkouts: []Checkout{repo, tree}, Terminals: []Terminal{
 		{ID: "%1", Checkout: repo, Program: "bash", Status: Status{State: "shell"}},
@@ -175,8 +175,12 @@ func TestRepositoryTerminalAlignment(t *testing.T) {
 		{ID: "%3", Checkout: tree, Program: "fish", Status: Status{State: "shell"}},
 		{ID: "%4", Checkout: tree, Program: "codex", Status: Status{State: "blocked", Reason: "permission"}},
 	}}
+	rows := repositoryRows(s)
+	if got, want := rows[0].renderLabel(), "▾ "+themeRed+"kowloon"+title+"  · main"; got != want {
+		t.Fatalf("repository header = %q, want %q", got, want)
+	}
 	var labels []string
-	for _, r := range repositoryRows(s) {
+	for _, r := range rows {
 		if r.id != "" {
 			labels = append(labels, r.renderLabel())
 		}

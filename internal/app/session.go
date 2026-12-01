@@ -33,6 +33,8 @@ type savedPane struct {
 	ManualClaude bool     `json:",omitempty"`
 	ClaudePane   bool     `json:",omitempty"`
 	ManualCodex  bool     `json:",omitempty"`
+
+	Completion turnCompletion `json:",omitempty"`
 }
 type savedRun struct {
 	Run        run
@@ -97,6 +99,7 @@ func (w *workspace) saveLocked() error {
 		}
 		p := savedPane{
 			ID: t.term.ID, Name: t.term.Name, CWD: t.term.CWD, Status: t.term.Status, History: t.history,
+			Completion:   t.term.completion,
 			ClaudePane:   t.claudePane,
 			ManualClaude: !t.claudePane && t.term.hasAgent() && t.term.Program == "claude",
 			ManualCodex:  t.term.Program == "codex",
@@ -211,7 +214,7 @@ func (w *workspace) adoptPanes(s savedSession) (map[string]string, error) {
 			continue
 		}
 		p := old[id]
-		t := &tracked{term: Terminal{ID: id, Name: p.Name, CWD: cwd, Checkout: w.resolve(cwd), Status: p.Status}, history: p.History}
+		t := &tracked{term: Terminal{ID: id, Name: p.Name, CWD: cwd, Checkout: w.resolve(cwd), Status: p.Status, completion: p.Completion}, history: p.History}
 		if p.ClaudePane || p.ManualClaude {
 			t.term.Program = "claude"
 			t.claudePane = p.ClaudePane

@@ -23,10 +23,54 @@ type Terminal struct {
 	Title     string   `json:"title,omitempty"`
 	ActiveRun *run     `json:"active_run,omitempty"`
 	Status
+
+	completion turnCompletion
 }
 
 func (t Terminal) hasAgent() bool {
 	return t.State != "" && t.State != "shell" && t.State != "exited"
+}
+
+// Completion belongs to the sidebar. Acknowledging it must not change the
+// agent's reported state or its history for wait_for_state.
+type turnCompletion uint8
+
+const (
+	noTurn turnCompletion = iota
+	turnInProgress
+	turnUnread
+	turnRead
+)
+
+func (t Terminal) sidebarState() string {
+	switch t.completion {
+	case turnUnread:
+		return "done"
+	case turnRead:
+		return "idle"
+	}
+	return t.State
+}
+
+func (t *Terminal) observeTurn(state string) {
+	switch state {
+	case "working":
+		t.completion = turnInProgress
+	case "waiting", "blocked":
+		if t.completion != turnInProgress {
+			t.completion = noTurn
+		}
+	case "idle":
+		if t.completion == turnInProgress || t.sidebarState() == "done" {
+			t.completion = turnUnread
+		}
+	case "done":
+		if t.completion != turnRead {
+			t.completion = turnUnread
+		}
+	default:
+		t.completion = noTurn
+	}
 }
 
 type Snapshot struct {
@@ -82,6 +126,7 @@ func (w *workspace) status(t *tracked, state, reason string) bool {
 	if t.term.State == state && t.term.Reason == reason {
 		return false
 	}
+	t.term.observeTurn(state)
 	s := Status{state, reason, t.term.Revision + 1}
 	hadAgent := t.term.hasAgent()
 	t.term.Status = s
@@ -130,11 +175,13 @@ func (w *workspace) applyEventLocked(e statusEvent, fromAgent bool) bool {
 		if e.State == "shell" {
 			t.claudeReported = false
 		}
+		previous := t.term.sidebarState()
 		changed := w.status(t, e.State, e.Reason)
 		if changed {
 			w.saveLocked()
 		}
-		return changed && w.agentBell && e.needsAttention()
+		display := t.term.sidebarState()
+		return changed && w.agentBell && ((display == "done" && previous != "done") || (e.State != "done" && e.needsAttention()))
 	}
 	return false
 }
@@ -316,6 +363,9 @@ func (w *workspace) selectLocked(id string, focus bool) error {
 	if current != id {
 		if _, err := w.p.tm("swap-pane", "-d", "-s", id, "-t", current); err != nil {
 			return err
+		}
+		if t := w.terms[current]; t != nil && t.term.sidebarState() == "done" {
+			t.term.completion = turnRead
 		}
 	}
 	if id == w.home {

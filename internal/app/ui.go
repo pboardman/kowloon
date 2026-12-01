@@ -65,7 +65,7 @@ func badge(t Terminal) (icon, color string) {
 			}
 		}
 	}
-	switch t.State {
+	switch t.sidebarState() {
 	case "working":
 		return "●", blue
 	case "waiting":

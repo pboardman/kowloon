@@ -111,11 +111,12 @@ func TestClaudeConversation(t *testing.T) {
 		t.Fatal("Claude question did not ring the bell")
 	}
 	snap := w.snapshot()
-	for _, rows := range [][]row{repositoryRows(snap), agentRows(snap)} {
-		r := rows[len(rows)-1]
-		if r.id != term.ID || !strings.Contains(r.renderLabel(), "Claude Code") || !strings.Contains(r.renderLabel(), "?") {
-			t.Fatal(r)
-		}
+	repos := repositoryRows(snap)
+	if r := repos[len(repos)-1]; r.id != term.ID || r.label != "CC" || !strings.Contains(r.prefix, "?") {
+		t.Fatal(r)
+	}
+	if r := agentRows(snap)[0]; r.id != term.ID || r.label != "" || r.repo != "work" || !strings.Contains(r.prefix, "?") {
+		t.Fatal(r)
 	}
 	event, err := w.nextConversationEvent(t.Context(), term.ID, time.Second)
 	if err != nil || event.Event == nil || event.Event.Type != "terminal.waiting" || event.Event.Reason != "question" {

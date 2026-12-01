@@ -134,11 +134,7 @@ func agentRows(s Snapshot) []row {
 		if !t.hasAgent() {
 			continue
 		}
-		name := ""
-		if t.Program == "claude" {
-			name = "Claude Code"
-		}
-		r := terminalRow(t, s.Active, " ", name)
+		r := terminalRow(t, s.Active, " ", "")
 		r.repo = filepath.Base(t.Checkout.Repo)
 		if t.Checkout.Branch != "" {
 			r.detail = "    " + t.Checkout.Branch
@@ -187,9 +183,9 @@ func repositoryRows(s Snapshot) []row {
 			if t.State == "exited" || t.Checkout.Path != c.Path {
 				continue
 			}
-			name := "Codex"
+			name := "CO"
 			if t.Program == "claude" {
-				name = "Claude Code"
+				name = "CC"
 			}
 			rows = append(rows, terminalRow(t, s.Active, indent, name))
 		}

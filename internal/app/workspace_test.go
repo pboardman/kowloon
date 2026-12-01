@@ -181,7 +181,7 @@ func TestRepositoryTerminalAlignment(t *testing.T) {
 			labels = append(labels, r.renderLabel())
 		}
 	}
-	want := []string{"     bash", "›  ● Codex · Review tests", "       fish", "     ! Codex"}
+	want := []string{"     bash", "›  ● CO · Review tests", "       fish", "     ! CO"}
 	if !slices.Equal(labels, want) {
 		t.Fatalf("rendered terminal rows:\n%s", strings.Join(labels, "\n"))
 	}
@@ -252,7 +252,7 @@ func TestRenameTerminalInBothModes(t *testing.T) {
 	openRename()
 	u.key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("Fix login")})
 	u.key(tea.KeyMsg{Type: tea.KeyEnter})
-	if !strings.Contains(ansi.Strip(u.View()), "Codex · Fix login") || w.terms["%1"].term.Name != "" {
+	if !strings.Contains(ansi.Strip(u.View()), "CO · Fix login") || w.terms["%1"].term.Name != "" {
 		t.Fatal(u.View())
 	}
 	saved, err := w.p.readSession()

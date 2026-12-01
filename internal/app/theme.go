@@ -11,8 +11,7 @@ import (
 
 type themeColor uint32
 
-// The original sidebar red is xterm palette entry 203.
-const defaultThemeColor themeColor = 0xff5f5f
+const defaultThemeColor themeColor = 0x8ebab0
 
 func parseThemeColor(input string) (themeColor, error) {
 	input = strings.TrimSpace(input)
@@ -32,7 +31,8 @@ func (c themeColor) hex() string {
 }
 
 func (c themeColor) foreground() string {
-	if c == defaultThemeColor {
+	// Keep the original red on its xterm palette entry.
+	if c == 0xff5f5f {
 		return themeRed
 	}
 	return fmt.Sprintf("\x1b[38;2;%d;%d;%dm", c>>16, c>>8&255, c&255)

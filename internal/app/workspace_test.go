@@ -266,7 +266,7 @@ func TestRenameTerminalInBothModes(t *testing.T) {
 		t.Fatal(saved, err)
 	}
 	u.key(tea.KeyMsg{Type: tea.KeyF12})
-	if !strings.Contains(u.View(), themeRed+"kowloon"+blue+" · Fix login") {
+	if !strings.Contains(u.View(), defaultThemeColor.foreground()+"kowloon"+blue+" · Fix login") {
 		t.Fatal(u.View())
 	}
 	openRename()

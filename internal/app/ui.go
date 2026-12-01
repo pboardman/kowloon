@@ -391,7 +391,11 @@ func (u *ui) saveThemeColor() error {
 	if err != nil {
 		return err
 	}
-	if err := writePrivate(u.w.p.themeColorPath(), []byte(color.hex()+"\n")); err != nil {
+	value := strings.TrimSpace(u.entry)
+	if value != "" {
+		value = color.hex()
+	}
+	if err := writePrivate(u.w.p.themeColorPath(), []byte(value+"\n")); err != nil {
 		return err
 	}
 	u.themeColor = color

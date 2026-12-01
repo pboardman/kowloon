@@ -18,7 +18,7 @@ func TestThemeColorSetting(t *testing.T) {
 	key := func(k tea.KeyType) { u.key(tea.KeyMsg{Type: k}) }
 
 	typeText("s")
-	if !strings.Contains(u.View(), "Theme color: #FF5F5F") {
+	if !strings.Contains(u.View(), "Theme color: #8EBAB0") {
 		t.Fatal(u.View())
 	}
 	u.mouse(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, Y: 2})
@@ -53,7 +53,7 @@ func TestThemeColorSetting(t *testing.T) {
 	typeText("t")
 	key(tea.KeyCtrlU)
 	key(tea.KeyEnter)
-	if got := newUI(w).View(); !strings.Contains(got, themeRed+"demo") {
+	if got := newUI(w).View(); !strings.Contains(got, "\x1b[38;2;142;186;176mdemo") {
 		t.Fatal(got)
 	}
 }

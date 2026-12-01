@@ -244,7 +244,8 @@ func TestRenameTerminalInBothModes(t *testing.T) {
 		if i < 0 {
 			t.Fatal(u.choices())
 		}
-		u.mouse(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, Y: 3 + i})
+		box := u.menuBounds()
+		u.mouse(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: box.x + box.border, Y: box.y + box.border + i - box.first})
 		if u.mode != "rename" {
 			t.Fatal(u.mode)
 		}

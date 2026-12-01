@@ -30,6 +30,7 @@ type tick time.Time
 type ui struct {
 	w                                        *workspace
 	width, height, cursor, offset, menuIndex int
+	menuX, menuY                             int
 	rows                                     []row
 	active, mode, entry, notice, path, id    string
 	reveal, agentMode, agentBell             bool
@@ -304,6 +305,13 @@ func (u *ui) menu(r row) {
 	u.id = r.id
 	u.entry = r.customName
 	u.menuIndex = 0
+	u.menuX, u.menuY = 1, 3
+	for i, y := range u.visibleRows() {
+		if i == u.cursor {
+			u.menuY = y + r.height()
+			break
+		}
+	}
 	u.notice = ""
 }
 func (u *ui) choices() []string {
@@ -497,7 +505,9 @@ func (u *ui) mouse(m tea.MouseMsg) {
 	}
 	switch u.mode {
 	case "menu":
-		if i := m.Y - 3; i >= 0 && i < len(u.choices()) {
+		box := u.menuBounds()
+		if i := m.Y - box.y - box.border + box.first; m.X >= box.x+box.border && m.X < box.x+box.width-box.border &&
+			m.Y >= box.y+box.border && m.Y < box.y+box.height-box.border {
 			u.action(i)
 		} else {
 			u.mode = ""
@@ -554,6 +564,7 @@ func (u *ui) mouse(m tea.MouseMsg) {
 			u.scroll()
 			if m.Button == tea.MouseButtonRight {
 				u.menu(u.rows[i])
+				u.menuX, u.menuY = m.X, m.Y+1
 			} else {
 				u.activate()
 			}
@@ -665,19 +676,6 @@ func (u *ui) View() string {
 			put(y+i+1, " "+part, muted)
 		}
 		put(u.height-1, " Esc  Back", muted)
-	case "menu":
-		put(0, " Actions", accent)
-		put(2, " "+filepath.Base(u.path), muted)
-		for i, name := range u.choices() {
-			mark := "   "
-			style := title
-			if i == u.menuIndex {
-				mark = " › "
-				style = accent
-			}
-			put(3+i, mark+name, style)
-		}
-		put(u.height-1, " Esc  Back", muted)
 	case "tree", "rename":
 		heading, field, submit := " Create worktree", " Branch name", " Enter  Open"
 		if u.mode == "rename" {
@@ -731,6 +729,9 @@ func (u *ui) View() string {
 	}
 	if u.notice != "" {
 		put(noticeY, " "+u.notice, amber)
+	}
+	if u.mode == "menu" {
+		u.drawMenu(lines)
 	}
 	return strings.Join(lines, "\n")
 }

@@ -129,7 +129,7 @@ func (r row) renderLabel() string {
 
 func agentRows(s Snapshot) []row {
 	var rows []row
-	for _, t := range s.Terminals {
+	for _, t := range s.terminalsInAgentOrder() {
 		if !t.hasAgent() {
 			continue
 		}
@@ -441,6 +441,14 @@ func (u *ui) key(k tea.KeyMsg) {
 		return
 	}
 	switch key {
+	case "shift+up", "shift+down":
+		if u.agentMode {
+			step := 1
+			if key == "shift+up" {
+				step = -1
+			}
+			u.report(u.w.moveAgent(u.selected().id, step))
+		}
 	case "up", "k":
 		u.cursor--
 		u.scroll()

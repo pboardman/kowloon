@@ -207,20 +207,21 @@ func TestAgentModeRows(t *testing.T) {
 	for i, r := range u.rows {
 		term := w.terms[r.id].term
 		icon, _ := badge(term)
-		if r.id != fmt.Sprintf("%%%d", i+2) || r.path != term.Checkout.Path || !strings.Contains(ansi.Strip(r.renderLabel()), icon+" kowloon") || strings.TrimSpace(r.detail) != term.Checkout.Branch {
+		wantName := "kowloon"
+		if term.Checkout == tree {
+			wantName = "queue (kowloon)"
+		}
+		if r.id != fmt.Sprintf("%%%d", i+2) || r.path != term.Checkout.Path || !strings.HasSuffix(ansi.Strip(r.renderLabel()), icon+" "+wantName) || strings.TrimSpace(r.detail) != term.Checkout.Branch {
 			t.Fatalf("agent row: %+v", r)
 		}
 		if strings.Contains(r.renderLabel(), r.id) || !strings.Contains(r.renderLabel(), themeRed+"kowloon"+r.style) {
 			t.Fatalf("unexpected repository label: %q", r.renderLabel())
 		}
 	}
-	if !strings.Contains(ansi.Strip(u.selected().renderLabel()), "kowloon · Review tests") {
-		t.Fatal(u.selected())
-	}
 	w.terms["%2"].term.State = "shell"
 	w.terms[w.active].term.State = "done"
 	u.rebuild()
-	if u.selected().id != w.active || !strings.Contains(ansi.Strip(u.selected().renderLabel()), "✓ kowloon") || u.rows[0].id == "%2" {
+	if u.selected().id != w.active || !strings.Contains(ansi.Strip(u.selected().renderLabel()), "✓ queue (kowloon)") || u.rows[0].id == "%2" {
 		t.Fatal(u.rows)
 	}
 	u.key(toggle)
@@ -278,6 +279,29 @@ func TestRenameTerminalInBothModes(t *testing.T) {
 	u.key(tea.KeyMsg{Type: tea.KeyEnter})
 	if got := strings.Count(ansi.Strip(u.View()), "kowloon · Review"); got != 2 {
 		t.Fatalf("expected two agents with the same label, got %d", got)
+	}
+}
+
+func TestRenameWorktreeInAgentMode(t *testing.T) {
+	w := newWorkspace(runtimePaths{config: t.TempDir()}, "%0")
+	w.instance, w.active, w.width = "test", "%1", 60
+	tree := Checkout{Repo: "/src/kowloon", Path: "/trees/queue", Branch: "feat/queue"}
+	w.terms[w.active] = &tracked{term: Terminal{ID: w.active, Checkout: tree, Program: "codex", Title: "Review tests | queue", Status: Status{State: "working"}}}
+	u := newUI(w)
+	u.key(tea.KeyMsg{Type: tea.KeyF12})
+	for _, name := range []string{"Fix login", ""} {
+		u.menu(u.selected())
+		u.action(slices.Index(u.choices(), "Rename terminal"))
+		u.key(tea.KeyMsg{Type: tea.KeyCtrlU})
+		u.key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(name)})
+		u.key(tea.KeyMsg{Type: tea.KeyEnter})
+		want := "Fix login (kowloon)"
+		if name == "" {
+			want = "queue (kowloon)"
+		}
+		if got := ansi.Strip(u.selected().renderLabel()); !strings.HasSuffix(got, "● "+want) {
+			t.Fatalf("renamed worktree row = %q, want suffix %q", got, want)
+		}
 	}
 }
 

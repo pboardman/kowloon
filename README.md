@@ -2,6 +2,8 @@
 
 A minimal agent multiplexer using tmux for session persistence.
 
+![Kowloon lists agent sessions across Git worktrees beside an open Codex conversation about the sidebar theme.](screenshot/kowloon-workspace.png)
+
 ## Info
 
 - For now Codex and Claude Code are supported, other harnesses will work but might not have the right Agent Status

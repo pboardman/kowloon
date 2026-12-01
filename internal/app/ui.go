@@ -25,7 +25,10 @@ const (
 	reset       = "\x1b[0m"
 )
 
-type row struct{ key, path, id, prefix, repo, label, style, detail, customName string }
+type row struct {
+	key, path, id, prefix, repo, label, style, detail, customName string
+	linkedWorktree                                                bool
+}
 type tick time.Time
 type ui struct {
 	w                                        *workspace
@@ -122,10 +125,14 @@ func (r row) renderLabel() string {
 	if r.repo == "" {
 		return r.prefix + label
 	}
+	repo := themeRed + clean(r.repo) + r.style
+	if r.linkedWorktree {
+		return r.prefix + label + " (" + repo + ")"
+	}
 	if label != "" {
 		label = " · " + label
 	}
-	return r.prefix + themeRed + clean(r.repo) + r.style + label
+	return r.prefix + repo + label
 }
 
 func agentRows(s Snapshot) []row {
@@ -136,6 +143,10 @@ func agentRows(s Snapshot) []row {
 		}
 		r := terminalRow(t, s.Active, " ", "")
 		r.repo = filepath.Base(t.Checkout.Repo)
+		if t.Checkout.Path != "" && t.Checkout.Repo != "" && t.Checkout.Path != t.Checkout.Repo {
+			r.linkedWorktree = true
+			r.label = cmp.Or(t.Name, filepath.Base(t.Checkout.Path))
+		}
 		if t.Checkout.Branch != "" {
 			r.detail = "    " + t.Checkout.Branch
 		}

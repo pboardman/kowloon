@@ -26,6 +26,7 @@ const (
 
 type row struct {
 	key, path, id, prefix, repo, label, style, detail, customName string
+	orderGroup                                                    string
 	linkedWorktree                                                bool
 }
 type tick time.Time
@@ -178,6 +179,7 @@ func autoSidebarWidth(s Snapshot, windowWidth int) int {
 }
 
 func repositoryRows(s Snapshot) []row {
+	s = s.inRepoOrder()
 	rows := []row{}
 	last := ""
 	for _, c := range s.Checkouts {
@@ -191,7 +193,7 @@ func repositoryRows(s Snapshot) []row {
 		}
 		indent := "  "
 		if c.Path != c.Repo {
-			rows = append(rows, row{key: "tree:" + c.Path, path: c.Path, label: "  └ " + c.Branch, style: accent})
+			rows = append(rows, row{key: "tree:" + c.Path, orderGroup: "trees:" + c.Repo, path: c.Path, label: "  └ " + c.Branch, style: accent})
 			indent = "    "
 		}
 		for _, t := range s.Terminals {
@@ -202,7 +204,9 @@ func repositoryRows(s Snapshot) []row {
 			if t.Program == "claude" {
 				name = "CC"
 			}
-			rows = append(rows, terminalRow(t, s.Active, indent, name))
+			r := terminalRow(t, s.Active, indent, name)
+			r.orderGroup = "terminals:" + c.Path
+			rows = append(rows, r)
 		}
 	}
 	return rows
@@ -494,12 +498,14 @@ func (u *ui) key(k tea.KeyMsg) {
 	}
 	switch key {
 	case "shift+up", "shift+down":
+		step := 1
+		if key == "shift+up" {
+			step = -1
+		}
 		if u.agentMode {
-			step := 1
-			if key == "shift+up" {
-				step = -1
-			}
 			u.report(u.w.moveAgent(u.selected().id, step))
+		} else {
+			u.report(u.w.moveRepoRow(u.selected(), step))
 		}
 	case "up", "k":
 		u.cursor--

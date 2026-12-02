@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 // prompts, environment variables, and setup approvals are not part of this file.
 type savedPane struct {
 	Name         string `json:",omitempty"`
+	RepoRank     int    `json:",omitempty"`
 	AgentRank    int    `json:",omitempty"`
 	ID           string
 	CWD          string
@@ -46,7 +48,8 @@ type savedSession struct {
 	Version                int
 	Instance               string
 	Panes                  []savedPane
-	Pending                []savedPane `json:",omitempty"`
+	RepoGroupRanks         map[string]int `json:",omitempty"`
+	Pending                []savedPane    `json:",omitempty"`
 	Active                 string
 	AgentMode, ManualWidth bool
 	Width                  int
@@ -94,6 +97,8 @@ func (w *workspace) saveLocked() error {
 		return nil
 	}
 	s := savedSession{Version: 1, Instance: w.instance, Active: w.active, Width: w.width, AgentMode: w.agentMode, ManualWidth: w.manualWidth, PastRuns: w.pastRuns, Pending: w.pending}
+	s.RepoGroupRanks = maps.Clone(w.repoRanks)
+	maps.DeleteFunc(s.RepoGroupRanks, func(key string, _ int) bool { return strings.HasPrefix(key, "%") })
 	for _, t := range w.terms {
 		if t.term.State == "exited" {
 			continue
@@ -105,6 +110,7 @@ func (w *workspace) saveLocked() error {
 			ManualClaude: !t.claudePane && t.term.hasAgent() && t.term.Program == "claude",
 			ManualCodex:  t.term.Program == "codex",
 			AgentRank:    t.term.agentRank,
+			RepoRank:     w.repoRanks[t.term.ID],
 		}
 		if a := t.agent; a != nil {
 			p.AgentDir = filepath.Base(a.dir)
@@ -251,6 +257,7 @@ func (w *workspace) adoptPanes(s savedSession) (map[string]string, error) {
 				return nil, err
 			}
 		}
+		w.restoreRepoRank(id, p.RepoRank)
 		t.term.agentRank = p.AgentRank
 		w.terms[id] = t
 		ids[id] = id
@@ -292,6 +299,7 @@ func (w *workspace) restorePanes(s savedSession) (map[string]string, error) {
 			return nil, err
 		}
 		w.terms[term.ID].term.Name = p.Name
+		w.restoreRepoRank(term.ID, p.RepoRank)
 		w.terms[term.ID].term.agentRank = p.AgentRank
 		if p.ID != "" {
 			ids[p.ID] = term.ID
@@ -368,6 +376,7 @@ func (w *workspace) recoverSession(path, mode string) error {
 		saved = savedSession{}
 	}
 	if saved.Version != 0 {
+		w.repoRanks = saved.RepoGroupRanks
 		w.agentMode = saved.AgentMode
 		w.manualWidth = saved.ManualWidth
 	}

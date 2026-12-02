@@ -75,6 +75,7 @@ func (t *Terminal) observeTurn(state string) {
 }
 
 type Snapshot struct {
+	repoRanks map[string]int
 	AgentBell bool       `json:"agent_bell"`
 	AgentMode bool       `json:"agent_mode"`
 	Active    string     `json:"active"`
@@ -102,6 +103,7 @@ type gitCache struct {
 type workspace struct {
 	instance                             string
 	lastSave                             []byte
+	repoRanks                            map[string]int
 	pending                              []savedPane
 	mu                                   sync.Mutex
 	p                                    runtimePaths
@@ -300,7 +302,7 @@ func (w *workspace) setAgentMode(enabled bool) {
 
 func (w *workspace) snapshot() Snapshot { w.mu.Lock(); defer w.mu.Unlock(); return w.snapshotLocked() }
 func (w *workspace) snapshotLocked() Snapshot {
-	s := Snapshot{AgentBell: w.agentBell, AgentMode: w.agentMode, Active: w.active, Width: w.width, Endpoint: w.endpoint, Terminals: []Terminal{}, Checkouts: []Checkout{}}
+	s := Snapshot{repoRanks: w.repoRanks, AgentBell: w.agentBell, AgentMode: w.agentMode, Active: w.active, Width: w.width, Endpoint: w.endpoint, Terminals: []Terminal{}, Checkouts: []Checkout{}}
 	all := map[string]Checkout{}
 	for _, t := range w.terms {
 		term := t.term

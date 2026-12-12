@@ -75,14 +75,15 @@ func (t *Terminal) observeTurn(state string) {
 }
 
 type Snapshot struct {
-	repoRanks map[string]int
-	AgentBell bool       `json:"agent_bell"`
-	AgentMode bool       `json:"agent_mode"`
-	Active    string     `json:"active"`
-	Terminals []Terminal `json:"terminals"`
-	Checkouts []Checkout `json:"checkouts"`
-	Width     int        `json:"sidebar_width"`
-	Endpoint  string     `json:"mcp_endpoint"`
+	repoRanks    map[string]int
+	SystemViewer bool       `json:"system_viewer"`
+	AgentBell    bool       `json:"agent_bell"`
+	AgentMode    bool       `json:"agent_mode"`
+	Active       string     `json:"active"`
+	Terminals    []Terminal `json:"terminals"`
+	Checkouts    []Checkout `json:"checkouts"`
+	Width        int        `json:"sidebar_width"`
+	Endpoint     string     `json:"mcp_endpoint"`
 }
 type tracked struct {
 	term               Terminal
@@ -110,6 +111,7 @@ type workspace struct {
 	sidebar, home, active, key, endpoint string
 	width, windowWidth                   int
 	manualWidth, agentMode, agentBell    bool
+	systemViewer                         bool
 	terms                                map[string]*tracked
 	runs                                 map[string]run
 	pastRuns                             []string
@@ -293,6 +295,16 @@ func (w *workspace) setAgentBell(enabled bool) error {
 	return nil
 }
 
+func (w *workspace) setSystemViewer(enabled bool) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err := writePrivate(w.p.systemViewerPath(), []byte(strconv.FormatBool(enabled)+"\n")); err != nil {
+		return err
+	}
+	w.systemViewer = enabled
+	return nil
+}
+
 func (w *workspace) setAgentMode(enabled bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -302,7 +314,7 @@ func (w *workspace) setAgentMode(enabled bool) {
 
 func (w *workspace) snapshot() Snapshot { w.mu.Lock(); defer w.mu.Unlock(); return w.snapshotLocked() }
 func (w *workspace) snapshotLocked() Snapshot {
-	s := Snapshot{repoRanks: w.repoRanks, AgentBell: w.agentBell, AgentMode: w.agentMode, Active: w.active, Width: w.width, Endpoint: w.endpoint, Terminals: []Terminal{}, Checkouts: []Checkout{}}
+	s := Snapshot{repoRanks: w.repoRanks, SystemViewer: w.systemViewer, AgentBell: w.agentBell, AgentMode: w.agentMode, Active: w.active, Width: w.width, Endpoint: w.endpoint, Terminals: []Terminal{}, Checkouts: []Checkout{}}
 	all := map[string]Checkout{}
 	for _, t := range w.terms {
 		term := t.term

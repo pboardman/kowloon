@@ -641,6 +641,12 @@ func TestLiveWorkspace(t *testing.T) {
 	side, _ := p.tm("display-message", "-p", "-t", "kowloon:workspace.0", "#{pane_id}")
 	p.tm("send-keys", "-t", side, "s")
 	eventually(func() bool { v, _ := p.tm("capture-pane", "-p", "-t", side); return strings.Contains(v, "Copy key") })
+	p.tm("send-keys", "-t", side, "i")
+	eventually(func() bool {
+		var state Snapshot
+		tool("list_workspace", noArgs{}, &state)
+		return state.SystemViewer
+	})
 	p.tm("send-keys", "-t", side, "r")
 	eventually(func() bool { v, _ := p.tm("capture-pane", "-p", "-t", side); return strings.Contains(v, k[:16]) })
 	p.tm("send-keys", "-t", side, "c")
@@ -781,6 +787,11 @@ func TestLiveWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkDirectory("kowloon:workspace.0", "#{pane_current_path}", p.dir)
+	var restored Snapshot
+	tool("list_workspace", noArgs{}, &restored)
+	if !restored.SystemViewer {
+		t.Fatal("lost the image viewer preference across restarts")
+	}
 	if err := dispatch([]string{"--stop"}); err != nil {
 		t.Fatal(err)
 	}

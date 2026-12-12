@@ -90,16 +90,22 @@ func writePrivate(path string, data []byte) error { return publishPrivate(path, 
 func (p runtimePaths) agentBellPath() string { return filepath.Join(p.config, "agent-bell") }
 
 func (p runtimePaths) loadAgentBell() (bool, error) {
-	data, err := os.ReadFile(p.agentBellPath())
+	return loadPreference(p.agentBellPath(), true)
+}
+
+func (p runtimePaths) systemViewerPath() string { return filepath.Join(p.config, "system-viewer") }
+
+func loadPreference(path string, fallback bool) (bool, error) {
+	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return true, nil
+		return fallback, nil
 	}
 	if err != nil {
 		return false, err
 	}
 	enabled, err := strconv.ParseBool(strings.TrimSpace(string(data)))
 	if err != nil {
-		return false, fmt.Errorf("invalid agent bell setting in %s", p.agentBellPath())
+		return false, fmt.Errorf("invalid preference in %s", path)
 	}
 	return enabled, nil
 }

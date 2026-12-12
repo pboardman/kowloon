@@ -338,6 +338,10 @@ func serve(p runtimePaths, path, mode string, address netip.AddrPort) error {
 	if err != nil {
 		return err
 	}
+	w.systemViewer, err = loadPreference(p.systemViewerPath(), false)
+	if err != nil {
+		return err
+	}
 	w.key, err = secret(p)
 	if err != nil {
 		return err
@@ -377,6 +381,10 @@ func serve(p runtimePaths, path, mode string, address netip.AddrPort) error {
 	}
 	defer events.Close()
 
+	// Install the image bindings on live upgrades as well as new servers.
+	if _, err = p.tmInput(imageConfig, "source-file", "-"); err != nil {
+		return err
+	}
 	if err = w.recoverSession(path, mode); err != nil {
 		return err
 	}

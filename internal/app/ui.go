@@ -38,6 +38,7 @@ type ui struct {
 	active, mode, entry, notice, path, id    string
 	themeColor                               themeColor
 	reveal, agentMode, agentBell             bool
+	systemViewer, openingImage               bool
 	pressed                                  tea.MouseButton
 }
 
@@ -224,6 +225,7 @@ func (u *ui) rebuild() {
 	}
 	u.agentMode = s.AgentMode
 	u.agentBell = s.AgentBell
+	u.systemViewer = s.SystemViewer
 	if s.AgentMode {
 		u.rows = agentRows(s)
 	} else {
@@ -432,6 +434,8 @@ func (u *ui) key(k tea.KeyMsg) {
 		switch key {
 		case "t":
 			u.editThemeColor()
+		case "i":
+			u.report(u.w.setSystemViewer(!u.systemViewer))
 		case "b":
 			u.report(u.w.setAgentBell(!u.agentBell))
 		case "r":
@@ -577,9 +581,11 @@ func (u *ui) mouse(m tea.MouseMsg) {
 			u.report(u.w.setAgentBell(!u.agentBell))
 		case 2:
 			u.editThemeColor()
-		case 4:
-			u.reveal = !u.reveal
+		case 3:
+			u.report(u.w.setSystemViewer(!u.systemViewer))
 		case 5:
+			u.reveal = !u.reveal
+		case 6:
 			u.copyKey()
 		case u.height - 1:
 			u.mode = ""
@@ -639,7 +645,24 @@ func (u *ui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		u.height = v.Height
 		u.scroll()
 	case tea.KeyMsg:
+		if v.Type == tea.KeyF11 || v.Type == tea.KeyF10 {
+			if !u.openingImage && u.active != "" {
+				u.openingImage = true
+				return u, previewCommand(u.w.p, u.active, u.systemViewer, v.Type == tea.KeyF10)
+			}
+			return u, nil
+		}
 		u.key(v)
+	case previewResult:
+		u.openingImage = false
+		if v.id == u.active && (v.err != nil || v.wait != nil) {
+			u.report(v.err)
+		}
+		return u, v.wait
+	case viewerFailure:
+		if string(v) == u.active {
+			u.notice = "Image viewer failed"
+		}
 	case tea.MouseMsg:
 		u.mouse(v)
 	case tick:
@@ -718,14 +741,19 @@ func (u *ui) View() string {
 		}
 		put(1, " [b] Agent bell: "+bell, title)
 		putStyled(2, " [t] Theme color: "+u.themeColor.hex()+" "+foreground+"●", title)
-		put(3, " MCP key", accent)
+		viewer := "Auto"
+		if u.systemViewer {
+			viewer = "System"
+		}
+		put(3, " [i] Images: "+viewer, title)
+		put(4, " MCP key", accent)
 		show := "Reveal key"
 		if u.reveal {
 			show = "Hide key"
 		}
-		put(4, " [r] "+show, title)
-		put(5, " [c] Copy key", title)
-		y := 6
+		put(5, " [r] "+show, title)
+		put(6, " [c] Copy key", title)
+		y := 7
 		if u.reveal {
 			for _, part := range chunks(u.w.key, max(1, u.width-2)) {
 				put(y, " "+part, title)

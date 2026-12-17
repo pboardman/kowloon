@@ -37,7 +37,7 @@ type ui struct {
 	rows                                     []row
 	active, mode, entry, notice, path, id    string
 	themeColor                               themeColor
-	reveal, agentMode, agentBell             bool
+	focused, reveal, agentMode, agentBell    bool
 	systemViewer, openingImage               bool
 	pressed                                  tea.MouseButton
 }
@@ -638,6 +638,16 @@ func (u *ui) mouse(m tea.MouseMsg) {
 		}
 	}
 }
+
+func (u *ui) updateFocus() {
+	active, err := u.w.p.tm("display-message", "-p", "-t", u.w.sidebar, "#{pane_active}")
+	if err != nil {
+		u.notice = clean(err.Error())
+		return
+	}
+	u.focused = active == "1"
+}
+
 func (u *ui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -645,6 +655,10 @@ func (u *ui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		u.height = v.Height
 		u.scroll()
 	case tea.KeyMsg:
+		if v.Type == tea.KeyF9 {
+			u.updateFocus()
+			return u, nil
+		}
 		if v.Type == tea.KeyF11 || v.Type == tea.KeyF10 {
 			if !u.openingImage && u.active != "" {
 				u.openingImage = true
@@ -730,7 +744,11 @@ func (u *ui) View() string {
 	put := func(y int, s, color string) { putStyled(y, clean(s), color) }
 	foreground := u.themeColor.foreground()
 	put(0, " KOWLOON"+strings.Repeat(" ", u.newButtonColumn()-len(" KOWLOON"))+"+ New ", "\x1b[1m"+foreground)
-	put(1, strings.Repeat("─", u.width), muted)
+	if u.focused {
+		put(1, strings.Repeat("━", u.width), foreground)
+	} else {
+		put(1, strings.Repeat("─", u.width), muted)
+	}
 	noticeY := u.height - 2
 	switch u.mode {
 	case "settings":
@@ -803,13 +821,16 @@ func (u *ui) View() string {
 		put(2, heading, muted)
 		for i, y := range u.visibleRows() {
 			r := u.rows[i]
-			background := ""
-			if i == u.cursor {
-				background = "\x1b[48;5;237m"
+			putRow := func(y int, text, style string) {
+				if u.focused && i == u.cursor {
+					style += "\x1b[48;5;237m"
+					text += strings.Repeat(" ", max(0, u.width-ansi.StringWidth(text)))
+				}
+				putStyled(y, text, style)
 			}
-			putStyled(y, r.renderLabel(foreground), r.style+background)
+			putRow(y, r.renderLabel(foreground), r.style)
 			if r.detail != "" && y+1 < u.footerDividerY() {
-				put(y+1, r.detail, muted+background)
+				putRow(y+1, clean(r.detail), muted)
 			}
 		}
 		noticeY = u.footerDividerY()

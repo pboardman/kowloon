@@ -408,7 +408,13 @@ func serve(p runtimePaths, path, mode string, address netip.AddrPort) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go w.watchClaudeSessions(ctx)
+	// Ask the sidebar to check pane selection on every switch, including mouse
+	// clicks. A live restart may already have focus without a pane switch.
+	if _, err = p.tm("set-hook", "-w", "-t", side, "window-pane-changed", "send-keys -t kowloon:workspace.0 F9"); err != nil {
+		return err
+	}
 	model := newUI(w)
+	model.updateFocus()
 	if len(w.pending) > 0 {
 		model.notice = fmt.Sprintf("Restore skipped %d unavailable terminals", len(w.pending))
 	}

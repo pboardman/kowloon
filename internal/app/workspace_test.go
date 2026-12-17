@@ -348,6 +348,33 @@ func TestModeSwitchHighlightsOpenTerminal(t *testing.T) {
 	}
 }
 
+func TestSidebarFocus(t *testing.T) {
+	const highlight = "\x1b[48;5;237m"
+	u := &ui{width: 28, height: 15, themeColor: 0x12abef, agentMode: true, cursor: 1, rows: []row{
+		{prefix: "› ", label: "open terminal"},
+		{repo: "demo", label: " · Review", detail: "    main"},
+	}}
+	u.focused = true
+	lines := strings.Split(u.View(), "\n")
+	if lines[1] != u.themeColor.foreground()+strings.Repeat("━", u.width)+reset {
+		t.Fatalf("focused bar: %q", lines[1])
+	}
+	if strings.Contains(lines[3], highlight) || !strings.Contains(lines[3], "› open terminal") {
+		t.Fatalf("open terminal: %q", lines[3])
+	}
+	for _, y := range []int{4, 5} {
+		if !strings.Contains(lines[y], highlight) || ansi.StringWidth(lines[y]) != u.width {
+			t.Fatalf("selected row: %q", lines[y])
+		}
+	}
+	u.focused = false
+	view := u.View()
+	if strings.Contains(view, highlight) || !strings.Contains(view, muted+strings.Repeat("─", u.width)) ||
+		!strings.Contains(view, "› open terminal") || u.cursor != 1 {
+		t.Fatalf("unfocused sidebar: %q", view)
+	}
+}
+
 func TestAgentBranchSelectionAfterScroll(t *testing.T) {
 	u := &ui{height: 10, width: 28, agentMode: true, rows: []row{
 		{id: "%1", path: "/one", label: "one", detail: "    main"},
@@ -639,6 +666,17 @@ func TestLiveWorkspace(t *testing.T) {
 	}
 	// Use keyboard input on the real sidebar; both it and the agent screens remain independent.
 	side, _ := p.tm("display-message", "-p", "-t", "kowloon:workspace.0", "#{pane_id}")
+	for _, target := range []string{side, fourth} {
+		if _, err := p.tm("select-pane", "-t", target); err != nil {
+			t.Fatal(err)
+		}
+		eventually(func() bool {
+			view, _ := p.tm("capture-pane", "-ep", "-t", side)
+			focused := target == side
+			return strings.Contains(view, "›") && strings.Contains(view, "━") == focused &&
+				strings.Contains(view, "\x1b[48;5;237m") == focused
+		})
+	}
 	p.tm("send-keys", "-t", side, "s")
 	eventually(func() bool { v, _ := p.tm("capture-pane", "-p", "-t", side); return strings.Contains(v, "Copy key") })
 	p.tm("send-keys", "-t", side, "i")

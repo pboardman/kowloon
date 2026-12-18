@@ -631,7 +631,8 @@ func (u *ui) mouse(m tea.MouseMsg) {
 			if m.Button == tea.MouseButtonRight {
 				u.menu(u.rows[i])
 				u.menuX, u.menuY = m.X, m.Y+1
-			} else {
+			} else if !strings.HasPrefix(u.rows[i].key, "repo:") {
+				// A repository click keeps tmux focus in the sidebar for commands.
 				u.activate()
 			}
 			return

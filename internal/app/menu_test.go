@@ -36,3 +36,23 @@ func TestActionsPopup(t *testing.T) {
 		t.Fatal(u.mode)
 	}
 }
+
+func TestRepoClickSelectsCommandTarget(t *testing.T) {
+	dir := t.TempDir()
+	w := newWorkspace(runtimePaths{dir: dir, config: dir}, "%0")
+	w.width, w.active = 32, "%2"
+	w.terms["%1"] = &tracked{term: Terminal{ID: "%1", Checkout: Checkout{Repo: "/alpha", Path: "/alpha"}}}
+	w.terms["%2"] = &tracked{term: Terminal{ID: "%2", Checkout: Checkout{Repo: "/beta", Path: "/beta"}}}
+	u := newUI(w)
+	for _, action := range []tea.MouseAction{tea.MouseActionPress, tea.MouseActionRelease} {
+		u.mouse(tea.MouseMsg{Action: action, Button: tea.MouseButtonLeft, X: 3, Y: 3})
+	}
+	u.rebuild()
+	if u.selected().key != "repo:/alpha" || w.active != "%2" || u.notice != "" {
+		t.Fatalf("selected %q, active %q, notice %q", u.selected().key, w.active, u.notice)
+	}
+	u.key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("m")})
+	if u.mode != "menu" || u.path != "/alpha" || u.id != "" {
+		t.Fatalf("actions for mode %q, path %q, terminal %q", u.mode, u.path, u.id)
+	}
+}

@@ -380,18 +380,38 @@ func (w *workspace) waitRun(ctx context.Context, in runWaitArgs) (runWaitResult,
 }
 
 func (w *workspace) registerAgentTools(s *mcp.Server) {
-	register(s, "create_or_open_workspace", "Create or open a Kowloon workspace directory. Set init_git to initialize Git. Set launch_codex or launch_claude to start an interactive agent.", w.createWorkspace)
-	registerCtx(s, "get_agent_status", "Read Codex prompt readiness and any setup decision for a Kowloon terminal.", func(ctx context.Context, a termArgs) (agentStatus, error) { return w.agentStatus(ctx, a.ID) })
-	register(s, "answer_setup", "Answer the current Kowloon folder trust or hook review decision with a listed choice.", func(in decisionArgs) (ack, error) {
-		a, err := w.agent(in.ID)
-		if err != nil {
-			return ack{}, err
-		}
-		return done(chooseSetup(a.dir, in.Kind, in.Choice))
-	})
-	registerCtx(s, "submit_prompt", "Submit text to a ready Codex terminal in Kowloon and return the run ID that Codex accepted.", w.submitPrompt)
-	register(s, "get_run", "Read the status of one Codex run submitted through Kowloon.", func(in runArgs) (run, error) { w.mu.Lock(); defer w.mu.Unlock(); return w.getRun(in.RunID) })
-	registerCtx(s, "wait_for_run", "Wait for a status on one Codex run submitted through Kowloon. A terminal idle event cannot finish a run.", w.waitRun)
-	register(s, "list_questions", "Read pending Codex questions and choices for runs submitted through Kowloon. Filter by run_id from submit_prompt or a question.opened event.", w.listQuestions)
-	registerCtx(s, "answer_question", "Send the user's answers to one pending Kowloon Codex question request. Pass its exact request_id and answers keyed by question ID.", w.answerQuestion)
+	register(s, "create_or_open_workspace", startProgram,
+		"Create a directory if missing, then focus a matching session there or start one. Defaults to a shell. Set at most one of launch_codex or launch_claude. Use init_git to initialize Git if outside a repository.",
+		w.createWorkspace)
+	registerCtx(s, "get_agent_status", localRead,
+		"Check a Kowloon-managed Codex terminal by ID before submit_prompt. Look for can_submit, a busy run_id or a setup blocker with choices for answer_setup.",
+		func(ctx context.Context, a termArgs) (agentStatus, error) { return w.agentStatus(ctx, a.ID) })
+	register(s, "answer_setup", controlProgram,
+		"Apply the user's folder trust or hook decision for a managed Codex terminal. Pass the current blocker kind and a listed choice from get_agent_status, then check status again.",
+		func(in decisionArgs) (ack, error) {
+			a, err := w.agent(in.ID)
+			if err != nil {
+				return ack{}, err
+			}
+			return done(chooseSetup(a.dir, in.Kind, in.Choice))
+		})
+	registerCtx(s, "submit_prompt", controlProgram,
+		"Start a Codex run when get_agent_status returns can_submit=true. Track the returned run_id with wait_for_run. Supply a unique request_id and reuse it only for retries of this prompt.",
+		w.submitPrompt)
+	register(s, "get_run", localRead,
+		"Check a Codex run immediately using the run_id from submit_prompt. Returns its status and revision. Use wait_for_run to wait for a specific outcome.",
+		func(in runArgs) (run, error) {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			return w.getRun(in.RunID)
+		})
+	registerCtx(s, "wait_for_run", localRead,
+		"Wait for a submitted Codex run by run_id. By default, return on completion, failure, interruption, a question, an approval request or unavailable tracking. If matched is false, the wait timed out.",
+		w.waitRun)
+	register(s, "list_questions", localRead,
+		"List pending questions and choices for Codex runs submitted through Kowloon. Optionally filter by run_id. Use each request_id and its question IDs with answer_question.",
+		w.listQuestions)
+	registerCtx(s, "answer_question", controlProgram,
+		"Send the user's answers to a pending Codex request. Use the exact request_id from list_questions or wait_for_next_event and supply one answer per question ID. This can resume the run.",
+		w.answerQuestion)
 }

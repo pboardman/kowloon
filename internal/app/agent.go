@@ -91,7 +91,7 @@ func (w *workspace) agent(id string) (*codexAgent, error) {
 	}
 	return t.agent, nil
 }
-func (w *workspace) inspectAgent(ctx context.Context, a *codexAgent) (agentStatus, *codexRPC, error) {
+func (w *workspace) inspectAgent(ctx context.Context, id string, a *codexAgent) (agentStatus, *codexRPC, error) {
 	select {
 	case <-a.stop:
 		return agentStatus{State: "exited"}, nil, nil
@@ -103,6 +103,7 @@ func (w *workspace) inspectAgent(ctx context.Context, a *codexAgent) (agentStatu
 	}
 	if b != nil {
 		blocker := *b
+		blocker.Source = "kowloon"
 		blocker.Path = a.trustRoot
 		return agentStatus{State: "needs_decision", Blocker: &blocker}, nil, nil
 	}
@@ -117,7 +118,7 @@ func (w *workspace) inspectAgent(ctx context.Context, a *codexAgent) (agentStatu
 	}
 	c, err := dialCodex(ctx, a.dir)
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
-		return agentStatus{State: "starting"}, nil, nil
+		return w.startupStatus(id), nil, nil
 	}
 	if err != nil {
 		return agentStatus{}, nil, err
@@ -127,6 +128,9 @@ func (w *workspace) inspectAgent(ctx context.Context, a *codexAgent) (agentStatu
 		c.conn.Close()
 		return agentStatus{}, nil, err
 	}
+	if t.ID == "" {
+		return w.startupStatus(id), c, nil
+	}
 	if threadUUID.MatchString(t.ID) {
 		w.mu.Lock()
 		if a.thread != t.ID {
@@ -135,24 +139,21 @@ func (w *workspace) inspectAgent(ctx context.Context, a *codexAgent) (agentStatu
 		}
 		w.mu.Unlock()
 	}
-	state := agentStatus{State: "starting", ThreadID: t.ID}
-	if t.ID != "" {
-		state.State = t.Status.Type
-		if t.Status.Type == "idle" {
-			var auth struct {
-				Account            *struct{}
-				RequiresOpenaiAuth bool
-			}
-			if err := c.call(ctx, "account/read", map[string]any{"refreshToken": false}, &auth); err != nil {
-				c.conn.Close()
-				return agentStatus{}, nil, err
-			}
-			if auth.RequiresOpenaiAuth && auth.Account == nil {
-				state.State = "needs_sign_in"
-			} else {
-				state.State = "ready"
-				state.CanSubmit = true
-			}
+	state := agentStatus{State: t.Status.Type, ThreadID: t.ID}
+	if t.Status.Type == "idle" {
+		var auth struct {
+			Account            *struct{}
+			RequiresOpenaiAuth bool
+		}
+		if err := c.call(ctx, "account/read", map[string]any{"refreshToken": false}, &auth); err != nil {
+			c.conn.Close()
+			return agentStatus{}, nil, err
+		}
+		if auth.RequiresOpenaiAuth && auth.Account == nil {
+			state = signInStatus(t.ID)
+		} else {
+			state.State = "ready"
+			state.CanSubmit = true
 		}
 	}
 	return state, c, nil
@@ -164,7 +165,7 @@ func (w *workspace) agentStatus(ctx context.Context, id string) (agentStatus, er
 	}
 	a.submit.Lock()
 	defer a.submit.Unlock()
-	state, c, err := w.inspectAgent(ctx, a)
+	state, c, err := w.inspectAgent(ctx, id, a)
 	if c != nil {
 		c.conn.Close()
 	}
@@ -198,7 +199,7 @@ func (w *workspace) submitPrompt(ctx context.Context, in promptArgs) (run, error
 		}
 		w.mu.Unlock()
 	}
-	state, c, err := w.inspectAgent(ctx, a)
+	state, c, err := w.inspectAgent(ctx, in.ID, a)
 	if c != nil {
 		defer c.conn.Close()
 	}
@@ -384,10 +385,10 @@ func (w *workspace) registerAgentTools(s *mcp.Server) {
 		"Create a directory if missing, then focus a matching session there or start one. Defaults to a shell. Set at most one of launch_codex or launch_claude. Use init_git to initialize Git if outside a repository.",
 		w.createWorkspace)
 	registerCtx(s, "get_agent_status", localRead,
-		"Check a Kowloon-managed Codex terminal by ID before submit_prompt. Look for can_submit, a busy run_id or a setup blocker with choices for answer_setup.",
+		"Check Codex readiness by terminal ID. Submit only when can_submit is true. A blocker identifies the pending decision. Use answer_setup for source=kowloon. For source=terminal, ask the user to resolve the Codex prompt in the terminal, then recheck.",
 		func(ctx context.Context, a termArgs) (agentStatus, error) { return w.agentStatus(ctx, a.ID) })
 	register(s, "answer_setup", controlProgram,
-		"Apply the user's folder trust or hook decision for a managed Codex terminal. Pass the current blocker kind and a listed choice from get_agent_status, then check status again.",
+		"Apply the user's folder trust or hook decision only for a Kowloon setup blocker (source=kowloon). Pass its kind and a listed choice from get_agent_status, then check status again.",
 		func(in decisionArgs) (ack, error) {
 			a, err := w.agent(in.ID)
 			if err != nil {

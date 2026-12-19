@@ -181,6 +181,9 @@ func (w *workspace) handler() http.Handler {
 	register(s, "create_worktree", startProgram,
 		"Create a Git worktree for the branch, or reuse a matching Kowloon worktree. A new branch starts from the source checkout. Each call opens and focuses a new shell there.",
 		func(a treeArgs) (Terminal, error) { return w.addTree(a.Path, a.Branch) })
+	register(s, "inspect_worktree", localRead,
+		"Check a Kowloon worktree before cleanup. Reports file counts, merge evidence, agent counts, terminal IDs, and removal blockers. A content_match can indicate a squash merge.",
+		w.inspectTree)
 	register(s, "delete_worktree", localRemove,
 		"Remove a clean Kowloon worktree and keep its Git branch. Refuses changes, untracked or ignored files, locks, running agents and foreground programs. Check list_workspace and read_terminal before naming shells to stop in close_shell_ids. Background jobs may stop too.",
 		func(a deleteTreeArgs) (ack, error) { return done(w.deleteTree(a.Path, a.CloseShellIDs)) })

@@ -50,7 +50,7 @@ func TestMCPToolDiscovery(t *testing.T) {
 		names                                        string
 		readOnly, idempotent, destructive, openWorld bool
 	}{
-		{names: "list_workspace read_terminal wait_for_state get_agent_status get_run wait_for_run list_questions", readOnly: true},
+		{names: "list_workspace inspect_worktree read_terminal wait_for_state get_agent_status get_run wait_for_run list_questions", readOnly: true},
 		{names: "save_session list_conversations select_terminal set_agent_mode set_agent_bell resize_sidebar", idempotent: true},
 		{names: "close_terminal delete_worktree wait_for_next_event", destructive: true},
 		{names: "open_repo new_terminal create_worktree launch_codex launch_claude create_or_open_workspace", openWorld: true},

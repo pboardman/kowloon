@@ -3,11 +3,13 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
-func TestTreeForRemoval(t *testing.T) {
+func worktreeFixture(t *testing.T) (*workspace, Checkout, func(string, ...string)) {
+	t.Helper()
 	base, repo := t.TempDir(), t.TempDir()
 	run := func(dir string, args ...string) {
 		t.Helper()
@@ -21,9 +23,15 @@ func TestTreeForRemoval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return newWorkspace(runtimePaths{data: base, config: base}, "%0"), tree, run
+}
+
+func TestTreeForRemoval(t *testing.T) {
+	w, tree, run := worktreeFixture(t)
+	repo, base := tree.Repo, w.p.data
 	checkBlocked := func(path, reason string) {
 		t.Helper()
-		if _, err := treeForRemoval(base, path); err == nil || !strings.Contains(err.Error(), reason) {
+		if _, err := w.inspectTree(inspectTreeArgs{Path: path}); err == nil || !strings.Contains(err.Error(), reason) {
 			t.Fatalf("expected %q for %q, got %v", reason, path, err)
 		}
 	}
@@ -45,8 +53,17 @@ func TestTreeForRemoval(t *testing.T) {
 	run(tree.Path, "switch", "--detach")
 	checkBlocked(tree.Path, "branch")
 	run(tree.Path, "switch", tree.Branch)
-	if c, err := treeForRemoval(base, tree.Path); err != nil || c != tree {
+	a := inspectTreeArgs{Path: tree.Path}
+	c, err := w.inspectTree(a)
+	if err != nil || !c.SafeToRemove || c.Branch != tree.Branch || c.MergedInto != "main" {
 		t.Fatal(c, err)
+	}
+	checkFiles := func(blocker string) {
+		t.Helper()
+		got, err := w.inspectTree(a)
+		if err != nil || got.SafeToRemove || !slices.Contains(got.Blockers, blocker) {
+			t.Fatal(got, err)
+		}
 	}
 
 	file := filepath.Join(sub, ".env")
@@ -54,11 +71,24 @@ func TestTreeForRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	run(repo, "config", "status.showUntrackedFiles", "no")
-	checkBlocked(tree.Path, "untracked")
+	checkFiles("untracked_files")
 	if err := os.WriteFile(filepath.Join(repo, ".git", "info", "exclude"), []byte(".env\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	checkBlocked(tree.Path, "ignored")
+	checkFiles("ignored_files")
 	run(tree.Path, "add", "-f", file)
-	checkBlocked(tree.Path, "changes")
+	checkFiles("modified_files")
+	for _, name := range []string{"subdir/line\nname", "subdir/second", "subdir/ignored/.env"} {
+		path := filepath.Join(tree.Path, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("local"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := w.inspectTree(a)
+	if err != nil || got.ModifiedFiles != 1 || got.UntrackedFiles != 2 || got.IgnoredFiles != 1 || len(got.Blockers) != 3 {
+		t.Fatal(got, err)
+	}
 }

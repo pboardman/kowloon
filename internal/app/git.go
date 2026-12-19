@@ -39,6 +39,50 @@ func checkout(path string) (Checkout, error) {
 	return Checkout{root, repo, branch}, err
 }
 
+func worktreePath(base, repo, branch string) string {
+	hash := sha256.Sum256([]byte(repo))
+	return filepath.Join(base, "worktrees", fmt.Sprintf("%s-%x", filepath.Base(repo), hash[:6]), branch)
+}
+
+func (c Checkout) managedTree(base string) bool {
+	if c.Path == c.Repo || c.Branch == "" {
+		return false
+	}
+	root, err := directory(base)
+	return err == nil && c.Path == worktreePath(root, c.Repo, c.Branch)
+}
+
+// Recheck the actual checkout before deletion. A sidebar row can outlive a
+// branch switch, and Git permits removing a detached HEAD or ignored files.
+func treeForRemoval(base, path string) (Checkout, error) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return Checkout{}, fmt.Errorf("use the absolute checkout.path returned by create_worktree")
+	}
+	c, err := checkout(path)
+	if err != nil {
+		return Checkout{}, err
+	}
+	if c.Path != path || !c.managedTree(base) {
+		return Checkout{}, fmt.Errorf("expected the root of a Kowloon worktree on its original branch")
+	}
+	if ref, err := git(path, "symbolic-ref", "--quiet", "HEAD"); err != nil || ref != "refs/heads/"+c.Branch {
+		return Checkout{}, fmt.Errorf("worktree must be on its original branch")
+	}
+	status, err := git(path, "status", "--porcelain", "--untracked-files=normal", "--ignored", "--ignore-submodules=none")
+	if err != nil {
+		return Checkout{}, err
+	}
+	switch {
+	case strings.HasPrefix(status, "!!"):
+		return Checkout{}, fmt.Errorf("ignored files present")
+	case strings.HasPrefix(status, "??"):
+		return Checkout{}, fmt.Errorf("untracked files present")
+	case status != "":
+		return Checkout{}, fmt.Errorf("uncommitted changes")
+	}
+	return c, nil
+}
+
 func createTree(base, path, name string) (Checkout, error) {
 	info, err := checkout(path)
 	if err != nil {
@@ -48,9 +92,7 @@ func createTree(base, path, name string) (Checkout, error) {
 	if err != nil || ref != name {
 		return Checkout{}, fmt.Errorf("invalid branch name %q", name)
 	}
-	hash := sha256.Sum256([]byte(info.Repo))
-	parent := filepath.Join(base, "worktrees", fmt.Sprintf("%s-%x", filepath.Base(info.Repo), hash[:6]))
-	target := filepath.Join(parent, name)
+	target := worktreePath(base, info.Repo, name)
 	if _, err := os.Lstat(target); err == nil {
 		c, err := checkout(target)
 		if err == nil && c.Path == target && c.Repo == info.Repo && c.Branch == name {

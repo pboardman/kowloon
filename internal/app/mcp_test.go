@@ -30,7 +30,7 @@ func TestMCPToolDiscovery(t *testing.T) {
 	if init.ServerInfo.Name != "kowloon" || init.ServerInfo.Description == "" {
 		t.Fatalf("unexpected server info: %+v", init.ServerInfo)
 	}
-	for _, name := range []string{"Kowloon", "list_workspace", "get_agent_status", "submit_prompt", "wait_for_run", "read_terminal", "send_input"} {
+	for _, name := range []string{"Kowloon", "list_workspace", "delete_worktree", "get_agent_status", "submit_prompt", "wait_for_run", "read_terminal", "send_input"} {
 		if !strings.Contains(init.Instructions, name) {
 			t.Errorf("server instructions missing %q", name)
 		}
@@ -52,7 +52,7 @@ func TestMCPToolDiscovery(t *testing.T) {
 	}{
 		{names: "list_workspace read_terminal wait_for_state get_agent_status get_run wait_for_run list_questions", readOnly: true},
 		{names: "save_session list_conversations select_terminal set_agent_mode set_agent_bell resize_sidebar", idempotent: true},
-		{names: "close_terminal wait_for_next_event", destructive: true},
+		{names: "close_terminal delete_worktree wait_for_next_event", destructive: true},
 		{names: "open_repo new_terminal create_worktree launch_codex launch_claude create_or_open_workspace", openWorld: true},
 		{names: "send_input submit_prompt answer_setup answer_question", destructive: true, openWorld: true},
 	} {

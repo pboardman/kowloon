@@ -204,6 +204,10 @@ func (w *workspace) resolve(path string) Checkout {
 func (w *workspace) refresh() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	return w.refreshLocked()
+}
+
+func (w *workspace) refreshLocked() error {
 	// The path is last so spaces and tabs in directory names stay intact.
 	raw, err := w.p.tm("list-panes", "-a", "-F", "#{pane_id}\t#{pane_dead}\t#{pane_width}\t#{window_width}\t#{pane_current_command}\t#{pane_tty}\t#{s/[[:cntrl:]]/ /g:pane_title}\t#{pane_current_path}")
 	if err != nil {
@@ -513,6 +517,85 @@ func (w *workspace) addTree(path, branch string) (Terminal, error) {
 	}
 	return w.spawn(c.Path, launchShell)
 }
+
+func inTree(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && filepath.IsLocal(rel)
+}
+
+func (w *workspace) treeShells(path string) ([]string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.treeShellsLocked(path)
+}
+
+func (w *workspace) treeShellsLocked(path string) ([]string, error) {
+	for _, pane := range w.pending {
+		if inTree(path, pane.CWD) || inTree(path, pane.AgentCWD) {
+			return nil, fmt.Errorf("pending terminal %s needs this worktree", pane.ID)
+		}
+	}
+	var ids []string
+	for id, t := range w.terms {
+		if t.term.State == "exited" {
+			continue
+		}
+		agentInTree := t.agent != nil && inTree(path, t.agent.cwd)
+		if !agentInTree && !inTree(path, t.term.CWD) {
+			continue
+		}
+		if t.agent != nil || t.claudePane || t.term.State != "shell" || !isShell(t.term.Program) {
+			return nil, fmt.Errorf("terminal %s is busy", id)
+		}
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return ids, nil
+}
+
+func (w *workspace) deleteTree(path string, closeShellIDs []string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	c, err := treeForRemoval(w.p.data, path)
+	if err != nil {
+		return err
+	}
+	// Recheck pane paths and foreground programs after the potentially slow
+	// Git status check. Never close a shell that wasn't explicitly selected.
+	if err := w.refreshLocked(); err != nil {
+		return err
+	}
+	ids, err := w.treeShellsLocked(path)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if !slices.Contains(closeShellIDs, id) {
+			return fmt.Errorf("terminal %s is still open. Check list_workspace before including it in close_shell_ids", id)
+		}
+	}
+	// Let Git enforce locks and cleanliness before disturbing any shells.
+	if _, err := git(c.Repo, "worktree", "remove", "--", path); err != nil {
+		return err
+	}
+	for dir := range w.cache {
+		if inTree(path, dir) {
+			delete(w.cache, dir)
+		}
+	}
+	delete(w.repoRanks, "tree:"+path)
+	var cleanupErr error
+	for _, id := range ids {
+		if err := w.closeTermLocked(id); err != nil {
+			cleanupErr = errors.Join(cleanupErr, fmt.Errorf("closing terminal %s: %w", id, err))
+		}
+	}
+	if err := errors.Join(cleanupErr, w.saveLocked()); err != nil {
+		return fmt.Errorf("worktree removed but cleanup failed: %w", err)
+	}
+	return nil
+}
+
 func (w *workspace) renameTerm(id, name string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -567,6 +650,13 @@ func (w *workspace) focusNextLocked(leaving Terminal) error {
 func (w *workspace) closeTerm(id string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if err := w.closeTermLocked(id); err != nil {
+		return err
+	}
+	return w.saveLocked()
+}
+
+func (w *workspace) closeTermLocked(id string) error {
 	t, err := w.lookup(id)
 	if err != nil {
 		return err
@@ -585,7 +675,7 @@ func (w *workspace) closeTerm(id string) error {
 	}
 	delete(w.terms, id)
 	w.notify()
-	return w.saveLocked()
+	return nil
 }
 func (w *workspace) read(id string, lines int) (string, error) {
 	w.mu.Lock()

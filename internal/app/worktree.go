@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,15 @@ type inspectTreeArgs struct {
 	RequireMergedInto  string `json:"require_merged_into,omitempty" jsonschema:"Require integration into this local branch. Otherwise report the primary checkout branch for information only."`
 	CloseIdleTerminals bool   `json:"close_idle_terminals,omitempty" jsonschema:"Preview removal with idle shells closed. Inspection never closes them."`
 	DeleteMergedBranch bool   `json:"delete_merged_branch,omitempty" jsonschema:"Preview deletion of the local branch as well. Requires ancestry and an explicit merge target."`
+}
+
+type removeTreeArgs struct {
+	Path               string   `json:"path" jsonschema:"Exact absolute path from inspect_worktree"`
+	ExpectedHead       string   `json:"expected_head" jsonschema:"Full head commit ID returned by inspect_worktree"`
+	RequireMergedInto  string   `json:"require_merged_into,omitempty" jsonschema:"Require ancestry or matching changes on this local branch"`
+	CloseIdleTerminals bool     `json:"close_idle_terminals,omitempty" jsonschema:"Close idle shells in this worktree on success. Defaults to false."`
+	ExpectedTerminals  []string `json:"expected_terminals,omitempty" jsonschema:"Pass terminals from inspection to block removal if the set changes."`
+	DeleteMergedBranch bool     `json:"delete_merged_branch,omitempty" jsonschema:"Also delete the local branch. Requires explicit require_merged_into and verified Git ancestry. Defaults to false."`
 }
 
 type treeInspection struct {
@@ -162,6 +172,26 @@ func mergeStatus(path, head, target string) string {
 	return "content_match"
 }
 
+// Compare both refs in one transaction. If either moved since inspection,
+// preserve the branch even though Git has already removed the checkout.
+func (i treeInspection) deleteBranch() error {
+	list, err := git(i.repo, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return err
+	}
+	if strings.Contains(list, "\x00branch refs/heads/"+i.Branch+"\x00") {
+		return errors.New("branch is checked out elsewhere")
+	}
+	transaction := fmt.Sprintf("verify refs/heads/%s %s\ndelete refs/heads/%s %s\n", i.MergedInto, i.targetHead, i.Branch, i.Head)
+	_, err = command(i.repo, strings.NewReader(transaction), "git", "update-ref", "--no-deref", "--stdin")
+	return err
+}
+
+func inTree(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && filepath.IsLocal(rel)
+}
+
 // Query tmux directly. A normal workspace refresh can move focus, resize the
 // sidebar and save the session, none of which belongs in an inspection.
 func (w *workspace) inspectTerminalsLocked(i *treeInspection, closeIdle bool) error {
@@ -240,4 +270,62 @@ func (w *workspace) inspectTreeLocked(a inspectTreeArgs) (treeInspection, error)
 	}
 	err = w.inspectTerminalsLocked(&i, a.CloseIdleTerminals)
 	return i, err
+}
+
+type removeTreeResult struct {
+	Removed       bool     `json:"removed"`
+	BranchDeleted bool     `json:"branch_deleted"`
+	Blockers      []string `json:"blockers"`
+	Terminals     []string `json:"terminals"`
+	BusyTerminals []string `json:"busy_terminals"`
+}
+
+func (w *workspace) removeTree(a removeTreeArgs) (removeTreeResult, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	i, err := w.inspectTreeLocked(inspectTreeArgs{
+		Path: a.Path, RequireMergedInto: a.RequireMergedInto,
+		CloseIdleTerminals: a.CloseIdleTerminals, DeleteMergedBranch: a.DeleteMergedBranch,
+	})
+	if err != nil {
+		return removeTreeResult{}, err
+	}
+	if a.ExpectedHead == "" || i.Head != a.ExpectedHead {
+		i.block("head_changed")
+	}
+	slices.Sort(a.ExpectedTerminals)
+	if a.ExpectedTerminals != nil && !slices.Equal(i.Terminals, a.ExpectedTerminals) {
+		i.block("terminals_changed")
+	}
+	out := removeTreeResult{Blockers: i.Blockers, Terminals: i.Terminals, BusyTerminals: i.BusyTerminals}
+	if !i.SafeToRemove {
+		return out, nil
+	}
+	// Let Git enforce locks and cleanliness before disturbing any shells.
+	if _, err := git(i.repo, "worktree", "remove", "--", i.Path); err != nil {
+		return out, err
+	}
+	out.Removed = true
+	for dir := range w.cache {
+		if inTree(i.Path, dir) {
+			delete(w.cache, dir)
+		}
+	}
+	delete(w.repoRanks, "tree:"+i.Path)
+	var cleanupErr error
+	for _, id := range i.Terminals {
+		if err := w.closeTermLocked(id); err != nil {
+			cleanupErr = errors.Join(cleanupErr, fmt.Errorf("closing terminal %s: %w", id, err))
+		}
+	}
+	if err := errors.Join(cleanupErr, w.saveLocked()); err != nil {
+		return out, fmt.Errorf("worktree removed but cleanup failed: %w", err)
+	}
+	if a.DeleteMergedBranch {
+		if err := i.deleteBranch(); err != nil {
+			return out, fmt.Errorf("worktree removed but branch deletion failed: %w", err)
+		}
+		out.BranchDeleted = true
+	}
+	return out, nil
 }

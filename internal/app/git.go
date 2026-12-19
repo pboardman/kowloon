@@ -52,37 +52,6 @@ func (c Checkout) managedTree(base string) bool {
 	return err == nil && c.Path == worktreePath(root, c.Repo, c.Branch)
 }
 
-// Recheck the actual checkout before deletion. A sidebar row can outlive a
-// branch switch, and Git permits removing a detached HEAD or ignored files.
-func treeForRemoval(base, path string) (Checkout, error) {
-	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
-		return Checkout{}, fmt.Errorf("use the absolute checkout.path returned by create_worktree")
-	}
-	c, err := checkout(path)
-	if err != nil {
-		return Checkout{}, err
-	}
-	if c.Path != path || !c.managedTree(base) {
-		return Checkout{}, fmt.Errorf("expected the root of a Kowloon worktree on its original branch")
-	}
-	if ref, err := git(path, "symbolic-ref", "--quiet", "HEAD"); err != nil || ref != "refs/heads/"+c.Branch {
-		return Checkout{}, fmt.Errorf("worktree must be on its original branch")
-	}
-	status, err := git(path, "status", "--porcelain", "--untracked-files=normal", "--ignored", "--ignore-submodules=none")
-	if err != nil {
-		return Checkout{}, err
-	}
-	switch {
-	case strings.HasPrefix(status, "!!"):
-		return Checkout{}, fmt.Errorf("ignored files present")
-	case strings.HasPrefix(status, "??"):
-		return Checkout{}, fmt.Errorf("untracked files present")
-	case status != "":
-		return Checkout{}, fmt.Errorf("uncommitted changes")
-	}
-	return c, nil
-}
-
 func createTree(base, path, name string) (Checkout, error) {
 	info, err := checkout(path)
 	if err != nil {

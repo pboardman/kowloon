@@ -91,4 +91,88 @@ func TestTreeForRemoval(t *testing.T) {
 	if err != nil || got.ModifiedFiles != 1 || got.UntrackedFiles != 2 || got.IgnoredFiles != 1 || len(got.Blockers) != 3 {
 		t.Fatal(got, err)
 	}
+	result, err := w.removeTree(removeTreeArgs{Path: tree.Path, ExpectedHead: c.Head})
+	if err != nil || result.Removed || !slices.Equal(result.Blockers, got.Blockers) {
+		t.Fatal(result, err)
+	}
+}
+
+func TestRemovalMergeGuards(t *testing.T) {
+	w, tree, run := worktreeFixture(t)
+	a := inspectTreeArgs{Path: tree.Path, RequireMergedInto: "main"}
+	initial, err := w.inspectTree(a)
+	if err != nil || initial.MergeStatus != "ancestor" {
+		t.Fatal(initial, err)
+	}
+	if err := os.WriteFile(filepath.Join(tree.Path, "feature"), []byte("work"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run(tree.Path, "add", "feature")
+	run(tree.Path, "-c", "user.name=Test", "-c", "user.email=test@localhost", "commit", "-m", "work")
+	next, err := w.inspectTree(a)
+	if err != nil || next.MergeStatus != "unmerged" || next.MergedInto != "" || next.SafeToRemove {
+		t.Fatal(next, err)
+	}
+	remove := removeTreeArgs{Path: tree.Path, ExpectedHead: initial.Head}
+	blocked := func(want string) {
+		t.Helper()
+		got, err := w.removeTree(remove)
+		if err != nil || got.Removed || !slices.Contains(got.Blockers, want) {
+			t.Fatal(got, err)
+		}
+	}
+	blocked("head_changed")
+	remove.ExpectedHead = next.Head
+	remove.RequireMergedInto = "missing"
+	blocked("merge_unverified")
+	remove.RequireMergedInto = tree.Branch
+	blocked("merge_unverified")
+	remove.RequireMergedInto = "main"
+	blocked("not_merged")
+	run(tree.Repo, "merge", "--ff-only", tree.Branch)
+	remove.DeleteMergedBranch = true
+	remove.RequireMergedInto = ""
+	blocked("branch_deletion_requires_ancestry")
+	remove.RequireMergedInto = "main"
+	got, err := w.removeTree(remove)
+	if err != nil || !got.Removed || !got.BranchDeleted {
+		t.Fatal(got, err)
+	}
+	if _, err := git(tree.Repo, "show-ref", "--verify", "refs/heads/"+tree.Branch); err == nil {
+		t.Fatal("branch still present")
+	}
+	if ref, err := git(tree.Repo, "rev-parse", "HEAD"); err != nil || ref != next.Head {
+		t.Fatal(ref, err)
+	}
+}
+
+func TestSquashMergeInspection(t *testing.T) {
+	w, tree, run := worktreeFixture(t)
+	commit := func(dir, name string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("work"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		run(dir, "add", name)
+		run(dir, "-c", "user.name=Test", "-c", "user.email=test@localhost", "commit", "-m", name)
+	}
+	commit(tree.Path, "one")
+	commit(tree.Path, "two")
+	run(tree.Repo, "merge", "--squash", tree.Branch)
+	commit(tree.Repo, "unrelated")
+	report, err := w.inspectTree(inspectTreeArgs{Path: tree.Path, RequireMergedInto: "main"})
+	if err != nil || !report.SafeToRemove || report.MergeStatus != "content_match" || report.MergedInto != "main" {
+		t.Fatal(report, err)
+	}
+	remove := removeTreeArgs{Path: tree.Path, ExpectedHead: report.Head, RequireMergedInto: "main", DeleteMergedBranch: true}
+	got, err := w.removeTree(remove)
+	if err != nil || got.Removed || !slices.Contains(got.Blockers, "branch_deletion_requires_ancestry") {
+		t.Fatal(got, err)
+	}
+	remove.DeleteMergedBranch = false
+	got, err = w.removeTree(remove)
+	if err != nil || !got.Removed || got.BranchDeleted {
+		t.Fatal(got, err)
+	}
+	run(tree.Repo, "show-ref", "--verify", "refs/heads/"+tree.Branch)
 }

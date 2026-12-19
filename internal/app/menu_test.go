@@ -1,6 +1,8 @@
 package app
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -57,46 +59,52 @@ func TestRepoClickSelectsCommandTarget(t *testing.T) {
 	}
 }
 
-func TestDeleteWorktreeAction(t *testing.T) {
-	dir := t.TempDir()
-	w := newWorkspace(runtimePaths{data: dir, config: dir}, "%0")
-	w.width, w.active = 28, "%1"
-	c := Checkout{Repo: "/demo", Branch: "topic/test"}
-	c.Path = worktreePath(dir, c.Repo, c.Branch)
-	shell := &tracked{term: Terminal{ID: "%1", CWD: c.Path + "/src", Checkout: c, Program: "sh", Status: Status{State: "shell"}}}
-	w.terms["%1"] = shell
+func TestRemoveWorktreeAction(t *testing.T) {
+	w, c, _ := worktreeFixture(t)
+	w.width = 28
 	u := newUI(w)
+	r := row{tree: c, path: c.Path, key: "tree:" + c.Path}
+	u.rows = []row{{path: c.Repo}, r, {id: "%1", path: c.Path}}
 	for _, r := range []row{u.rows[0], u.rows[2], {path: "/other", tree: Checkout{Path: "/other", Repo: c.Repo, Branch: "outside"}}} {
 		u.menu(r)
-		if strings.Contains(u.View(), "Delete worktree") {
+		if strings.Contains(u.View(), "Remove worktree") {
 			t.Fatalf("unexpected delete option on %+v", r)
 		}
 	}
 	u.mode = ""
 	u.mouse(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonRight, X: 3, Y: 4})
-	if !strings.Contains(u.View(), "Delete worktree") {
+	if !strings.Contains(u.View(), "Remove worktree") {
 		t.Fatal(u.View())
 	}
 	box := u.menuBounds()
 	u.mouse(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: box.x + 1, Y: box.y + box.border + 2})
 	view := ansi.Strip(u.View())
-	for _, want := range []string{"Delete worktree?", "demo", c.Branch, "branch will be kept", "%1", "[n] Cancel"} {
+	for _, want := range []string{"Remove worktree?", filepath.Base(c.Repo), c.Branch, "branch will be kept", "[n] Cancel"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("missing %q in %s", want, view)
 		}
 	}
 	u.key(tea.KeyMsg{Type: tea.KeyEnter})
-	if u.mode != "deleteTree" {
+	if u.mode != "removeTree" {
 		t.Fatal("enter should not authorize deletion")
 	}
 	u.key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
-	if u.mode != "" || u.notice != "" || w.terms["%1"] != shell {
-		t.Fatal("cancel disturbed the terminal")
+	if u.mode != "" || u.notice != "" {
+		t.Fatal("unexpected confirmation after cancel")
 	}
-	shell.term.Program = "vim"
-	u.menu(u.rows[1])
+	u.menu(r)
 	u.action(2)
-	if u.mode != "" || !strings.Contains(u.notice, "%1 is busy") {
-		t.Fatal(u.mode, u.notice)
+	if err := os.WriteFile(filepath.Join(c.Path, "note"), []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	u.key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	for range 2 {
+		view = ansi.Strip(u.View())
+		if !strings.Contains(view, "Untracked files present") || strings.Contains(view, removeTreeButton) {
+			t.Fatal(view)
+		}
+		u.key(tea.KeyMsg{Type: tea.KeyEsc})
+		u.menu(r)
+		u.action(2)
 	}
 }

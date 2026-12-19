@@ -19,6 +19,7 @@ import (
 )
 
 type setupBlocker struct {
+	Source   string   `json:"source"`
 	Kind     string   `json:"kind"`
 	Question string   `json:"question"`
 	Choices  []string `json:"choices"`
@@ -28,6 +29,50 @@ type setupBlocker struct {
 var setupSteps = []setupBlocker{
 	{Kind: "folder_trust", Question: "Allow Codex to load project configuration from this folder for this session?", Choices: []string{"open_untrusted", "trust_folder", "cancel"}},
 	{Kind: "hook_review", Question: "Which hooks can Codex use for this session?", Choices: []string{"continue_without_hooks", "use_previously_trusted_hooks", "cancel"}},
+}
+
+// Codex can stop for input before it publishes a thread. Only inspect the
+// current screen during startup. A release banner alone is not a decision.
+func (w *workspace) startupStatus(id string) agentStatus {
+	screen, err := w.read(id, 0)
+	if err != nil {
+		return agentStatus{State: "starting"}
+	}
+	return codexStartupStatus(screen)
+}
+
+func codexStartupStatus(screen string) agentStatus {
+	// Menus can wrap at different pane widths. Report fixed descriptions only,
+	// since the screen may also contain commands, sign-in links or device codes.
+	text := strings.Join(strings.Fields(strings.ToLower(screen)), " ")
+	has := func(s string) bool { return strings.Contains(text, s) }
+	switch {
+	case has("update available") && has("1. update now") && has("2. skip"):
+		return terminalDecision("update_decision", "Codex is waiting for a decision about a software update.")
+	case has("hooks need review") && has("1. review hooks") && has("continue without trusting"):
+		return terminalDecision("hook_review", "Codex is waiting for review of new or changed hooks.")
+	case has("trust this folder?") && has("trust and continue") && (has("open restricted") || has("open existing task")):
+		return terminalDecision("folder_trust", "Codex is asking whether to trust this folder.")
+	case has("welcome to codex") && (has("1. sign in with chatgpt") || has("finish signing in via your browser") ||
+		has("paste or type your api key") || has("enter this one-time code")):
+		return signInStatus("")
+	default:
+		return agentStatus{State: "starting"}
+	}
+}
+
+func terminalDecision(kind, question string) agentStatus {
+	// choices is reserved for values that answer_setup can accept.
+	return agentStatus{State: "needs_decision", Blocker: &setupBlocker{
+		Source: "terminal", Kind: kind, Question: question, Choices: []string{},
+	}}
+}
+
+func signInStatus(threadID string) agentStatus {
+	s := terminalDecision("authentication", "Complete sign-in directly in the Codex terminal.")
+	s.State = "needs_sign_in"
+	s.ThreadID = threadID
+	return s
 }
 
 // Both the pane and MCP submit decisions through the same exclusive file publication.

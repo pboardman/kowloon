@@ -513,6 +513,7 @@ func (w *workspace) addTree(path, branch string) (Terminal, error) {
 	}
 	return w.spawn(c.Path, launchShell)
 }
+
 func (w *workspace) renameTerm(id, name string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -567,6 +568,13 @@ func (w *workspace) focusNextLocked(leaving Terminal) error {
 func (w *workspace) closeTerm(id string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if err := w.closeTermLocked(id); err != nil {
+		return err
+	}
+	return w.saveLocked()
+}
+
+func (w *workspace) closeTermLocked(id string) error {
 	t, err := w.lookup(id)
 	if err != nil {
 		return err
@@ -585,7 +593,7 @@ func (w *workspace) closeTerm(id string) error {
 	}
 	delete(w.terms, id)
 	w.notify()
-	return w.saveLocked()
+	return nil
 }
 func (w *workspace) read(id string, lines int) (string, error) {
 	w.mu.Lock()

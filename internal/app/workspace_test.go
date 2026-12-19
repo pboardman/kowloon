@@ -792,6 +792,69 @@ func TestLiveWorkspace(t *testing.T) {
 		view, _ := p.tm("capture-pane", "-p", "-t", side)
 		return s.Active == homeID && len(s.Checkouts) == 1 && s.Checkouts[0].Repo == project && !strings.Contains(view, "▾ a repository")
 	})
+	inspect := inspectTreeArgs{Path: worktree.Checkout.Path, RequireMergedInto: "main"}
+	var report treeInspection
+	tool("inspect_worktree", inspect, &report)
+	if !report.SafeToRemove || report.MergedInto != "main" || report.Head == "" || len(report.Terminals) != 0 {
+		t.Fatal(report)
+	}
+	remove := removeTreeArgs{Path: report.Path, ExpectedHead: report.Head, RequireMergedInto: "main"}
+	tool("remove_worktree", remove, nil)
+	if _, err := os.Stat(worktree.Checkout.Path); !os.IsNotExist(err) {
+		t.Fatal("worktree still exists", err)
+	}
+	if _, err := git(repo, "show-ref", "--verify", "refs/heads/feature/cleanup"); err != nil {
+		t.Fatal("lost the branch", err)
+	}
+
+	// Reuse the branch. An open shell needs explicit permission to close,
+	// and Git must be able to remove the worktree before the shell is closed.
+	tool("create_worktree", treeArgs{repo, "feature/cleanup"}, &worktree)
+	// A just-created pane may still be running the startup gate.
+	eventually(func() bool {
+		tool("inspect_worktree", inspect, &report)
+		return !report.SafeToRemove && slices.Contains(report.Blockers, "open_terminals") && slices.Equal(report.Terminals, []string{worktree.ID})
+	})
+	if err := callRunning(p, "remove_worktree", remove); err == nil || !strings.Contains(err.Error(), worktree.ID) {
+		t.Fatal("expected a live terminal blocker", err)
+	}
+	inspect.CloseIdleTerminals = true
+	tool("send_input", inputArgs{ID: worktree.ID, Text: "sleep 1 &", Key: "Enter"}, nil)
+	eventually(func() bool {
+		tool("inspect_worktree", inspect, &report)
+		return !report.SafeToRemove && slices.Contains(report.Blockers, "busy_terminals")
+	})
+	eventually(func() bool {
+		tool("inspect_worktree", inspect, &report)
+		return report.SafeToRemove
+	})
+	remove.CloseIdleTerminals = true
+	remove.ExpectedTerminals = report.Terminals
+	var extra Terminal
+	tool("new_terminal", pathArgs{remove.Path}, &extra)
+	if err := callRunning(p, "remove_worktree", remove); err == nil || !strings.Contains(err.Error(), extra.ID) {
+		t.Fatal("expected the new shell to block deletion", err)
+	}
+	eventually(func() bool {
+		tool("inspect_worktree", inspect, &report)
+		return report.SafeToRemove && len(report.Terminals) == 2
+	})
+	remove.ExpectedTerminals = report.Terminals
+	if _, err := git(repo, "worktree", "lock", remove.Path); err != nil {
+		t.Fatal(err)
+	}
+	if err := callRunning(p, "remove_worktree", remove); err == nil || !strings.Contains(err.Error(), "locked") {
+		t.Fatal("expected Git to enforce the lock", err)
+	}
+	if _, err := git(repo, "worktree", "unlock", remove.Path); err != nil {
+		t.Fatal(err)
+	}
+	tool("read_terminal", readArgs{ID: worktree.ID}, nil)
+	tool("remove_worktree", remove, nil)
+	tool("list_workspace", noArgs{}, &s)
+	if s.Active != homeID || slices.ContainsFunc(s.Terminals, func(term Terminal) bool { return slices.Contains(remove.ExpectedTerminals, term.ID) }) {
+		t.Fatal(s)
+	}
 	exitShell(homeID)
 	tool("list_workspace", noArgs{}, &s)
 	if s.Active != "" || len(s.Checkouts) != 0 {

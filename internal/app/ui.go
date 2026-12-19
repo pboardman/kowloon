@@ -24,7 +24,13 @@ const (
 	reset    = "\x1b[0m"
 )
 
+const (
+	removeTreeButton  = "[y] Remove worktree"
+	removeTreeButtonY = 9
+)
+
 type row struct {
+	tree                                                          Checkout
 	key, path, id, prefix, repo, label, style, detail, customName string
 	orderGroup                                                    string
 	linkedWorktree                                                bool
@@ -34,6 +40,8 @@ type ui struct {
 	w                                        *workspace
 	width, height, cursor, offset, menuIndex int
 	menuX, menuY                             int
+	menuTree                                 Checkout
+	removal                                  treeInspection
 	rows                                     []row
 	active, mode, entry, notice, path, id    string
 	themeColor                               themeColor
@@ -194,7 +202,7 @@ func repositoryRows(s Snapshot) []row {
 		}
 		indent := "  "
 		if c.Path != c.Repo {
-			rows = append(rows, row{key: "tree:" + c.Path, orderGroup: "trees:" + c.Repo, path: c.Path, label: "  └ " + c.Branch, style: accent})
+			rows = append(rows, row{tree: c, key: "tree:" + c.Path, orderGroup: "trees:" + c.Repo, path: c.Path, label: "  └ " + c.Branch, style: accent})
 			indent = "    "
 		}
 		for _, t := range s.Terminals {
@@ -321,6 +329,10 @@ func (u *ui) menu(r row) {
 	u.path = r.path
 	u.id = r.id
 	u.entry = r.customName
+	u.menuTree = Checkout{}
+	if r.tree.Path != "" && r.tree.managedTree(u.w.p.data) {
+		u.menuTree = r.tree
+	}
 	u.menuIndex = 0
 	u.menuX, u.menuY = 1, 3
 	for i, y := range u.visibleRows() {
@@ -335,6 +347,8 @@ func (u *ui) choices() []string {
 	choices := []string{"New terminal", "Create worktree"}
 	if u.id != "" {
 		choices = append(choices, "Rename terminal", "Close terminal")
+	} else if u.menuTree.Path != "" {
+		choices = append(choices, "Remove worktree")
 	}
 	return choices
 }
@@ -350,6 +364,11 @@ func (u *ui) action(i int) {
 		u.mode = "rename"
 	case "Close terminal":
 		u.mode = "close"
+	case "Remove worktree":
+		u.removal, err = u.w.inspectTree(inspectTreeArgs{Path: u.menuTree.Path, CloseIdleTerminals: true})
+		if err == nil {
+			u.mode = "removeTree"
+		}
 	}
 	u.report(err)
 }
@@ -457,10 +476,24 @@ func (u *ui) key(k tea.KeyMsg) {
 			u.action(u.menuIndex)
 		}
 		return
-	case "close":
+	case "close", "removeTree":
 		if key == "y" {
+			if u.mode == "removeTree" {
+				if !u.removal.SafeToRemove {
+					return
+				}
+				result, err := u.w.removeTree(removeTreeArgs{Path: u.removal.Path, ExpectedHead: u.removal.Head, ExpectedTerminals: u.removal.Terminals, CloseIdleTerminals: true})
+				if err == nil && !result.Removed {
+					u.removal.SafeToRemove = false
+					u.removal.Blockers = result.Blockers
+					u.removal.BusyTerminals = result.BusyTerminals
+					return
+				}
+				u.report(err)
+			} else {
+				u.report(u.w.closeTerm(u.id))
+			}
 			u.mode = ""
-			u.report(u.w.closeTerm(u.id))
 		} else if key == "n" {
 			u.mode = ""
 		}
@@ -592,10 +625,13 @@ func (u *ui) mouse(m tea.MouseMsg) {
 			u.reveal = false
 		}
 		return
-	case "close":
-		if m.Y == 4 {
-			u.mode = ""
-			u.report(u.w.closeTerm(u.id))
+	case "close", "removeTree":
+		confirm := m.Y == 4
+		if u.mode == "removeTree" {
+			confirm = u.removal.SafeToRemove && m.Y == removeTreeButtonY && m.Y < u.height-1 && m.X >= 1 && m.X <= len(removeTreeButton)
+		}
+		if confirm {
+			u.key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
 		} else {
 			u.mode = ""
 		}
@@ -732,6 +768,33 @@ func (u *ui) shortcuts() iter.Seq[shortcut] {
 	}
 }
 
+func blockerLabel(code string) string {
+	switch code {
+	case "locked":
+		return "Worktree is locked"
+	case "modified_files":
+		return "Uncommitted changes"
+	case "untracked_files":
+		return "Untracked files present"
+	case "ignored_files":
+		return "Ignored files present"
+	case "running_agents":
+		return "Agent still running"
+	case "busy_terminals":
+		return "Terminal still busy"
+	case "head_changed":
+		return "Commit changed"
+	case "terminals_changed":
+		return "Terminals changed"
+	case "missing_head":
+		return "No commit yet"
+	case "pending_terminal":
+		return "Terminal restore pending"
+	default:
+		return strings.ReplaceAll(code, "_", " ")
+	}
+}
+
 func (u *ui) View() string {
 	if u.height < 1 || u.width < 1 {
 		return ""
@@ -804,6 +867,30 @@ func (u *ui) View() string {
 		put(4, " › "+value+"▏", title)
 		put(6, submit, accent)
 		put(7, " Ctrl+u  Clear", muted)
+		put(u.height-1, " Esc  Back", muted)
+	case "removeTree":
+		i := u.removal
+		put(2, " "+filepath.Base(u.menuTree.Repo), accent)
+		put(3, " "+i.Branch, title)
+		if !i.SafeToRemove {
+			put(0, " Removal blocked", amber)
+			for n, blocker := range i.Blockers {
+				put(5+n, " "+blockerLabel(blocker), title)
+			}
+			if len(i.BusyTerminals) > 0 {
+				put(6+len(i.Blockers), " Busy "+strings.Join(i.BusyTerminals, ", "), amber)
+			}
+		} else {
+			put(0, " Remove worktree?", title)
+			put(4, " "+i.Head[:min(10, len(i.Head))], muted)
+			put(5, " Git branch will be kept", muted)
+			if len(i.Terminals) > 0 {
+				put(7, " Close idle shells", amber)
+				put(8, " "+strings.Join(i.Terminals, ", "), title)
+			}
+			put(removeTreeButtonY, " "+removeTreeButton, red)
+			put(removeTreeButtonY+1, " [n] Cancel", muted)
+		}
 		put(u.height-1, " Esc  Back", muted)
 	case "close":
 		put(0, " Close terminal "+cmp.Or(u.entry, filepath.Base(u.path)), title)

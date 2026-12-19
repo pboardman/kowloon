@@ -39,6 +39,19 @@ func checkout(path string) (Checkout, error) {
 	return Checkout{root, repo, branch}, err
 }
 
+func worktreePath(base, repo, branch string) string {
+	hash := sha256.Sum256([]byte(repo))
+	return filepath.Join(base, "worktrees", fmt.Sprintf("%s-%x", filepath.Base(repo), hash[:6]), branch)
+}
+
+func (c Checkout) managedTree(base string) bool {
+	if c.Path == c.Repo || c.Branch == "" {
+		return false
+	}
+	root, err := directory(base)
+	return err == nil && c.Path == worktreePath(root, c.Repo, c.Branch)
+}
+
 func createTree(base, path, name string) (Checkout, error) {
 	info, err := checkout(path)
 	if err != nil {
@@ -48,9 +61,7 @@ func createTree(base, path, name string) (Checkout, error) {
 	if err != nil || ref != name {
 		return Checkout{}, fmt.Errorf("invalid branch name %q", name)
 	}
-	hash := sha256.Sum256([]byte(info.Repo))
-	parent := filepath.Join(base, "worktrees", fmt.Sprintf("%s-%x", filepath.Base(info.Repo), hash[:6]))
-	target := filepath.Join(parent, name)
+	target := worktreePath(base, info.Repo, name)
 	if _, err := os.Lstat(target); err == nil {
 		c, err := checkout(target)
 		if err == nil && c.Path == target && c.Repo == info.Repo && c.Branch == name {

@@ -24,7 +24,13 @@ const (
 	reset    = "\x1b[0m"
 )
 
+const (
+	deleteTreeButton  = "[y] Delete worktree"
+	deleteTreeButtonY = 9
+)
+
 type row struct {
+	tree                                                          Checkout
 	key, path, id, prefix, repo, label, style, detail, customName string
 	orderGroup                                                    string
 	linkedWorktree                                                bool
@@ -34,6 +40,8 @@ type ui struct {
 	w                                        *workspace
 	width, height, cursor, offset, menuIndex int
 	menuX, menuY                             int
+	menuTree                                 Checkout
+	closeShellIDs                            []string
 	rows                                     []row
 	active, mode, entry, notice, path, id    string
 	themeColor                               themeColor
@@ -194,7 +202,7 @@ func repositoryRows(s Snapshot) []row {
 		}
 		indent := "  "
 		if c.Path != c.Repo {
-			rows = append(rows, row{key: "tree:" + c.Path, orderGroup: "trees:" + c.Repo, path: c.Path, label: "  └ " + c.Branch, style: accent})
+			rows = append(rows, row{tree: c, key: "tree:" + c.Path, orderGroup: "trees:" + c.Repo, path: c.Path, label: "  └ " + c.Branch, style: accent})
 			indent = "    "
 		}
 		for _, t := range s.Terminals {
@@ -321,6 +329,10 @@ func (u *ui) menu(r row) {
 	u.path = r.path
 	u.id = r.id
 	u.entry = r.customName
+	u.menuTree = Checkout{}
+	if r.tree.Path != "" && r.tree.managedTree(u.w.p.data) {
+		u.menuTree = r.tree
+	}
 	u.menuIndex = 0
 	u.menuX, u.menuY = 1, 3
 	for i, y := range u.visibleRows() {
@@ -335,6 +347,8 @@ func (u *ui) choices() []string {
 	choices := []string{"New terminal", "Create worktree"}
 	if u.id != "" {
 		choices = append(choices, "Rename terminal", "Close terminal")
+	} else if u.menuTree.Path != "" {
+		choices = append(choices, "Delete worktree")
 	}
 	return choices
 }
@@ -350,6 +364,11 @@ func (u *ui) action(i int) {
 		u.mode = "rename"
 	case "Close terminal":
 		u.mode = "close"
+	case "Delete worktree":
+		u.closeShellIDs, err = u.w.treeShells(u.menuTree.Path)
+		if err == nil {
+			u.mode = "deleteTree"
+		}
 	}
 	u.report(err)
 }
@@ -457,10 +476,15 @@ func (u *ui) key(k tea.KeyMsg) {
 			u.action(u.menuIndex)
 		}
 		return
-	case "close":
+	case "close", "deleteTree":
 		if key == "y" {
+			mode := u.mode
 			u.mode = ""
-			u.report(u.w.closeTerm(u.id))
+			if mode == "deleteTree" {
+				u.report(u.w.deleteTree(u.menuTree.Path, u.closeShellIDs))
+			} else {
+				u.report(u.w.closeTerm(u.id))
+			}
 		} else if key == "n" {
 			u.mode = ""
 		}
@@ -592,10 +616,13 @@ func (u *ui) mouse(m tea.MouseMsg) {
 			u.reveal = false
 		}
 		return
-	case "close":
-		if m.Y == 4 {
-			u.mode = ""
-			u.report(u.w.closeTerm(u.id))
+	case "close", "deleteTree":
+		confirm := m.Y == 4
+		if u.mode == "deleteTree" {
+			confirm = m.Y == deleteTreeButtonY && m.Y < u.height-1 && m.X >= 1 && m.X <= len(deleteTreeButton)
+		}
+		if confirm {
+			u.key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
 		} else {
 			u.mode = ""
 		}
@@ -804,6 +831,18 @@ func (u *ui) View() string {
 		put(4, " › "+value+"▏", title)
 		put(6, submit, accent)
 		put(7, " Ctrl+u  Clear", muted)
+		put(u.height-1, " Esc  Back", muted)
+	case "deleteTree":
+		put(0, " Delete worktree?", title)
+		put(2, " "+filepath.Base(u.menuTree.Repo), accent)
+		put(3, " "+u.menuTree.Branch, title)
+		put(5, " Git branch will be kept", muted)
+		if len(u.closeShellIDs) > 0 {
+			put(6, " Close shells "+strings.Join(u.closeShellIDs, ", "), amber)
+			put(7, " Background jobs may stop", amber)
+		}
+		put(deleteTreeButtonY, " "+deleteTreeButton, red)
+		put(deleteTreeButtonY+1, " [n] Cancel", muted)
 		put(u.height-1, " Esc  Back", muted)
 	case "close":
 		put(0, " Close terminal "+cmp.Or(u.entry, filepath.Base(u.path)), title)

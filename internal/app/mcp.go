@@ -159,7 +159,7 @@ func (w *workspace) handler() http.Handler {
 		func(noArgs) (Snapshot, error) { return w.snapshot(), nil })
 	register(s, "save_session", localUpdate,
 		"Refresh and save the current Kowloon workspace metadata for recovery after a restart. Save any file edits separately.",
-		func(noArgs) (ack, error) { return done(w.refresh()) })
+		func(noArgs) (ack, error) { return done(w.saveSession()) })
 	register(s, "list_conversations", localUpdate,
 		"List live Kowloon agents, their states and pending questions. The first listing starts event tracking from the current state. Pass a conversation_id to wait_for_next_event.",
 		func(noArgs) (conversationList, error) { return w.listConversations(), nil })

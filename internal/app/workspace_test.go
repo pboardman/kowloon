@@ -21,6 +21,12 @@ import (
 
 // Exercise the exact same subprocess entry points as the installed binary.
 func TestMain(m *testing.M) {
+	if os.Getenv("KOWLOON_TEST_AGENT") == "1" {
+		if name := filepath.Base(os.Args[0]); name == "codex" || name == "claude" {
+			runTestAgent(name, os.Args[1:])
+			return
+		}
+	}
 	if len(os.Args) > 1 && strings.HasPrefix(os.Args[1], "_") {
 		Main()
 		return
@@ -862,6 +868,7 @@ func TestLiveWorkspace(t *testing.T) {
 	}
 
 	testSessionRecovery(t, p, repo, tool)
+	testManualRecovery(t, p, repo, tool)
 
 	// Check the real directories in tmux, independently of Kowloon's metadata.
 	if err := dispatch([]string{"--stop"}); err != nil {

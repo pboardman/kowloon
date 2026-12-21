@@ -29,8 +29,12 @@ type rpcMessage struct {
 }
 
 func dialCodex(ctx context.Context, dir string) (*codexRPC, error) {
+	return dialCodexSocket(ctx, filepath.Join(dir, "rpc"))
+}
+
+func dialCodexSocket(ctx context.Context, socket string) (*codexRPC, error) {
 	d := websocket.Dialer{HandshakeTimeout: 3 * time.Second, NetDialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return new(net.Dialer).DialContext(ctx, "unix", filepath.Join(dir, "rpc"))
+		return new(net.Dialer).DialContext(ctx, "unix", socket)
 	}}
 	conn, _, err := d.DialContext(ctx, "ws://localhost/", nil)
 	if err != nil {
@@ -95,10 +99,10 @@ func (c *codexRPC) rejoin(ctx context.Context, thread string) error {
 
 type codexTurn struct{ ID, Status string }
 type codexThread struct {
-	ID, Cwd        string
-	ParentThreadID string
-	Ephemeral      bool
-	Status         struct {
+	ID, Cwd, Name, Preview string
+	ParentThreadID         string
+	Ephemeral              bool
+	Status                 struct {
 		Type        string
 		ActiveFlags []string
 	}
@@ -114,31 +118,44 @@ func (c *codexRPC) readThread(ctx context.Context, id string, turns bool) (codex
 var errAmbiguousThread = errors.New("multiple Codex conversations are open in this terminal; launch a new terminal for prompt submission")
 
 func (c *codexRPC) rootThread(ctx context.Context, cwd string) (codexThread, error) {
+	roots, err := c.loadedRoots(ctx)
+	if err != nil {
+		return codexThread{}, err
+	}
+	var root codexThread
+	for _, t := range roots {
+		if t.Cwd == cwd {
+			if root.ID != "" {
+				return root, errAmbiguousThread
+			}
+			root = t
+		}
+	}
+	return root, nil
+}
+
+func (c *codexRPC) loadedRoots(ctx context.Context) ([]codexThread, error) {
 	var r struct {
 		Data       []string
 		NextCursor string
 	}
-	var root codexThread
 	if err := c.call(ctx, "thread/loaded/list", map[string]int{"limit": 100}, &r); err != nil {
-		return root, err
+		return nil, err
 	}
 	if r.NextCursor != "" {
-		return root, errors.New("too many loaded Codex threads to identify the active terminal")
+		return nil, errors.New("too many loaded Codex threads to identify the active terminal")
 	}
+	var roots []codexThread
 	for _, id := range r.Data {
 		t, err := c.readThread(ctx, id, false)
 		if err != nil {
-			return root, err
+			return nil, err
 		}
-		if t.Ephemeral || t.ParentThreadID != "" || t.Cwd != cwd {
-			continue
+		if !t.Ephemeral && t.ParentThreadID == "" {
+			roots = append(roots, t)
 		}
-		if root.ID != "" {
-			return root, errAmbiguousThread
-		}
-		root = t
 	}
-	return root, nil
+	return roots, nil
 }
 
 func turnState(turn codexTurn, t codexThread) (string, error) {

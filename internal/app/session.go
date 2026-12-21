@@ -2,7 +2,6 @@ package app
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,7 +13,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/term"
@@ -106,9 +104,10 @@ func (w *workspace) saveLocked() error {
 		p := savedPane{
 			ID: t.term.ID, Name: t.term.Name, CWD: t.term.CWD, Status: t.term.Status, History: t.history,
 			Completion:   t.term.completion,
+			Thread:       t.thread,
 			ClaudePane:   t.claudePane,
 			ManualClaude: !t.claudePane && t.term.hasAgent() && t.term.Program == "claude",
-			ManualCodex:  t.term.Program == "codex",
+			ManualCodex:  t.term.hasAgent() && t.term.Program == "codex",
 			AgentRank:    t.term.agentRank,
 			RepoRank:     w.repoRanks[t.term.ID],
 		}
@@ -162,34 +161,6 @@ func (w *workspace) saveLocked() error {
 	return nil
 }
 
-func (w *workspace) discoverThread(a *codexAgent) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	c, err := dialCodex(ctx, a.dir)
-	if err != nil {
-		return
-	}
-	defer c.conn.Close()
-	t, err := c.rootThread(ctx, a.cwd)
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	select {
-	case <-a.stop:
-		return
-	default:
-	}
-	thread := t.ID
-	if errors.Is(err, errAmbiguousThread) {
-		thread = resumePicker
-	} else if err != nil || !threadUUID.MatchString(thread) {
-		return
-	}
-	if a.thread != thread {
-		a.thread = thread
-		w.saveLocked()
-	}
-}
-
 // Reconnect to panes in the surviving tmux session. Their real locations
 // determine the visible terminal even if a swap raced the last save.
 func (w *workspace) adoptPanes(s savedSession) (map[string]string, error) {
@@ -226,6 +197,10 @@ func (w *workspace) adoptPanes(s savedSession) (map[string]string, error) {
 		if p.ClaudePane || p.ManualClaude {
 			t.term.Program = "claude"
 			t.claudePane = p.ClaudePane
+			t.thread = p.Thread
+		} else if p.ManualCodex {
+			t.term.Program = "codex"
+			t.thread = p.Thread
 		}
 		if t.term.State == "" {
 			t.term.State = "shell"
@@ -288,8 +263,13 @@ func (w *workspace) restorePanes(s savedSession) (map[string]string, error) {
 			program = launchCodex
 		} else if p.ClaudePane || p.ManualClaude {
 			program = launchClaude
+			if p.Thread == "" {
+				p.Thread = resumePicker
+			}
+		} else if p.ManualCodex {
+			program = launchManualCodex
 		}
-		term, err := w.spawnTerminal(path, program, p.Thread, p.ManualCodex || program == launchClaude)
+		term, err := w.spawnTerminal(path, program, p.Thread)
 		if errors.Is(err, exec.ErrNotFound) {
 			p.ID = ""
 			w.pending = append(w.pending, p)

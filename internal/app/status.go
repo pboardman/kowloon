@@ -20,6 +20,7 @@ type statusEvent struct {
 	State   string
 	Reason  string
 	Program string `json:",omitempty"`
+	Thread  string `json:",omitempty"`
 }
 
 func (e statusEvent) needsAttention() bool {

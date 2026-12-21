@@ -35,10 +35,11 @@ func claudeSettings(exe string) (string, error) {
 }
 
 type claudeHook struct {
-	Event string `json:"hook_event_name"`
-	Tool  string `json:"tool_name"`
-	Agent string `json:"agent_id"`
-	Error string `json:"error"`
+	Event   string `json:"hook_event_name"`
+	Session string `json:"session_id"`
+	Tool    string `json:"tool_name"`
+	Agent   string `json:"agent_id"`
+	Error   string `json:"error"`
 }
 
 func (h claudeHook) status() (state, reason string) {
@@ -73,7 +74,7 @@ func (h claudeHook) status() (state, reason string) {
 func claudeStatus(p runtimePaths, pane string, input io.Reader) {
 	var hook claudeHook
 	// Tool results can be large. Bound memory use and drain the writer even
-	// when a record exceeds the limit. Only forward terminal status.
+	// when a record exceeds the limit. Only forward status and the session ID.
 	err := json.NewDecoder(io.LimitReader(input, 8<<20)).Decode(&hook)
 	_, _ = io.Copy(io.Discard, input)
 	state, reason := hook.status()
@@ -86,5 +87,9 @@ func claudeStatus(p runtimePaths, pane string, input io.Reader) {
 	}
 	defer c.Close()
 	c.SetWriteDeadline(time.Now().Add(time.Second))
-	_ = json.NewEncoder(c).Encode(statusEvent{Pane: pane, State: state, Reason: reason, Program: "claude"})
+	event := statusEvent{Pane: pane, State: state, Reason: reason, Program: "claude"}
+	if threadUUID.MatchString(hook.Session) {
+		event.Thread = hook.Session
+	}
+	_ = json.NewEncoder(c).Encode(event)
 }

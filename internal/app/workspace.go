@@ -91,6 +91,7 @@ type tracked struct {
 	claudePane         bool
 	claudeTTY          string
 	claudeReported     bool
+	thread, tty        string // Conversation ID for Claude or manually launched Codex, and the pane device.
 	agent              *codexAgent
 	notices            []conversationNotice
 	noticeRevision     uint64
@@ -107,6 +108,8 @@ type workspace struct {
 	repoRanks                            map[string]int
 	pending                              []savedPane
 	mu                                   sync.Mutex
+	probeMu                              sync.Mutex
+	nextProbe                            time.Time
 	p                                    runtimePaths
 	sidebar, home, active, key, endpoint string
 	width, windowWidth                   int
@@ -141,6 +144,9 @@ func (w *workspace) status(t *tracked, state, reason string) bool {
 		t.conversationListed = false
 	}
 	ended := hadAgent && !t.term.hasAgent()
+	if ended && !t.claudePane {
+		t.thread = ""
+	}
 	if ended || ((t.agent == nil || t.agent.active == "" || reason == "auth") && (statusEvent{State: state}).needsAttention()) {
 		t.recordNotice(conversationNotice{Type: "terminal." + state, Subject: t.term.ID, Revision: s.Revision, Reason: reason})
 	}
@@ -165,6 +171,7 @@ func (w *workspace) applyEventLocked(e statusEvent, fromAgent bool) bool {
 	}
 	if t := w.terms[e.Pane]; t != nil && t.term.State != "exited" {
 		// A nested program cannot relabel the agent that owns this pane.
+		previousThread := t.thread
 		if e.Program != "" {
 			if e.Program != "claude" && e.Program != "codex" {
 				return false
@@ -172,9 +179,15 @@ func (w *workspace) applyEventLocked(e statusEvent, fromAgent bool) bool {
 			if (t.agent != nil || t.claudePane) && e.Program != t.term.Program {
 				return false
 			}
+			if t.term.Program != e.Program {
+				t.thread = ""
+			}
 			t.term.Program = e.Program
 			if e.Program == "claude" && fromAgent {
 				t.claudeReported = true
+			}
+			if e.Program == "claude" && threadUUID.MatchString(e.Thread) {
+				t.thread = e.Thread
 			}
 		}
 		if e.State == "shell" {
@@ -182,7 +195,7 @@ func (w *workspace) applyEventLocked(e statusEvent, fromAgent bool) bool {
 		}
 		previous := t.term.sidebarState()
 		changed := w.status(t, e.State, e.Reason)
-		if changed {
+		if changed || previousThread != t.thread {
 			w.saveLocked()
 		}
 		display := t.term.sidebarState()
@@ -204,8 +217,9 @@ func (w *workspace) resolve(path string) Checkout {
 func (w *workspace) refresh() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	// The path is last so spaces and tabs in directory names stay intact.
-	raw, err := w.p.tm("list-panes", "-a", "-F", "#{pane_id}\t#{pane_dead}\t#{pane_width}\t#{window_width}\t#{pane_current_command}\t#{pane_tty}\t#{s/[[:cntrl:]]/ /g:pane_title}\t#{pane_current_path}")
+	// Keep the path last for tabs in directory names. Escape both colons
+	// in [:cntrl:] so tmux parses the substitution and returns the title.
+	raw, err := w.p.tm("list-panes", "-a", "-F", "#{pane_id}\t#{pane_dead}\t#{pane_width}\t#{window_width}\t#{pane_current_command}\t#{pane_tty}\t#{s/[[#:cntrl#:]]/ /g:pane_title}\t#{pane_current_path}")
 	if err != nil {
 		return err
 	}
@@ -235,15 +249,19 @@ func (w *workspace) refresh() error {
 			}
 			continue
 		}
-		if t.agent != nil && time.Now().After(t.agent.nextProbe) {
-			t.agent.nextProbe = time.Now().Add(5 * time.Second)
-			go w.discoverThread(t.agent)
-		}
+		t.tty = f[5]
 		if f[7] != "" {
 			t.term.CWD = f[7]
 			t.term.Checkout = w.resolve(f[7])
 		}
-		t.term.Title = clean(f[6])
+		title := clean(f[6])
+		// Codex /new drops the previous chat title. A restored conversation
+		// can also start without a title, so only clear on a transition.
+		dir := filepath.Base(t.term.CWD)
+		if t.agent == nil && t.term.Program == "codex" && title == dir && strings.HasSuffix(t.term.Title, " | "+dir) {
+			t.thread = ""
+		}
+		t.term.Title = title
 		command := f[4]
 		if t.agent == nil && (t.claudePane || claudeCommand.MatchString(command)) {
 			t.claudeTTY = f[5]
@@ -256,6 +274,9 @@ func (w *workspace) refresh() error {
 				t.claudeReported = false
 				w.status(t, "shell", "")
 			case command == "claude" || command == "codex":
+				if t.term.Program != command {
+					t.thread = ""
+				}
 				t.term.Program = command
 				if t.term.State == "shell" {
 					w.status(t, "unknown", "")
@@ -264,6 +285,10 @@ func (w *workspace) refresh() error {
 				t.term.Program = command
 			}
 		}
+	}
+	if time.Now().After(w.nextProbe) {
+		w.nextProbe = time.Now().Add(3 * time.Second)
+		go w.discoverThreads()
 	}
 	if active := w.terms[w.active]; active != nil && active.term.State == "exited" {
 		if err := w.focusNextLocked(active.term); err != nil {
@@ -398,9 +423,10 @@ func (w *workspace) selectLocked(id string, focus bool) error {
 type launchProgram string
 
 const (
-	launchShell  launchProgram = ""
-	launchCodex  launchProgram = "codex"
-	launchClaude launchProgram = "claude"
+	launchShell       launchProgram = ""
+	launchCodex       launchProgram = "codex"
+	launchClaude      launchProgram = "claude"
+	launchManualCodex launchProgram = "manual-codex"
 )
 
 func (w *workspace) open(path string, program launchProgram, repo bool) (Terminal, error) {
@@ -420,17 +446,17 @@ func (w *workspace) open(path string, program launchProgram, repo bool) (Termina
 	return w.spawn(path, program)
 }
 func (w *workspace) spawn(path string, program launchProgram) (Terminal, error) {
-	return w.spawnTerminal(path, program, "", false)
+	return w.spawnTerminal(path, program, "")
 }
-func (w *workspace) spawnTerminal(path string, program launchProgram, thread string, picker bool) (Terminal, error) {
+func (w *workspace) spawnTerminal(path string, program launchProgram, thread string) (Terminal, error) {
 	prog := os.Getenv("SHELL")
 	if prog == "" {
 		prog = "/bin/sh"
 	}
-	if program != launchShell {
-		prog = string(program)
-	} else if picker {
+	if program == launchManualCodex {
 		prog = "codex"
+	} else if program != launchShell {
+		prog = string(program)
 	}
 	exe, err := exec.LookPath(prog)
 	if err != nil {
@@ -457,11 +483,14 @@ func (w *workspace) spawnTerminal(path string, program launchProgram, thread str
 				return Terminal{}, err
 			}
 			args = append(args, "--settings", settings)
-			if picker {
+			if thread != "" {
 				args = append(args, "--resume")
 			}
-		} else if picker {
+		} else if program == launchManualCodex {
 			args = append(args, "resume")
+		}
+		if program != launchShell && threadUUID.MatchString(thread) {
+			args = append(args, thread)
 		}
 	}
 	id, err := w.p.tmInDir(path, args...)
@@ -489,6 +518,9 @@ func (w *workspace) spawnTerminal(path string, program launchProgram, thread str
 		return Terminal{}, err
 	}
 	t := &tracked{term: Terminal{ID: id, CWD: path, Checkout: c, Program: filepath.Base(exe)}, agent: agent, claudePane: program == launchClaude}
+	if agent == nil && threadUUID.MatchString(thread) {
+		t.thread = thread
+	}
 	w.terms[id] = t
 	s := "shell"
 	if program != launchShell {

@@ -17,7 +17,6 @@ import (
 
 type codexAgent struct {
 	thread              string // protected by workspace.mu
-	nextProbe           time.Time
 	dir, cwd, trustRoot string
 	stop                chan struct{}
 	once                sync.Once

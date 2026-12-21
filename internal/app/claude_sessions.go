@@ -16,13 +16,14 @@ var claudeCommand = regexp.MustCompile(`^(claude|node|[0-9]+\.[0-9]+\.[0-9]+)$`)
 
 type claudeSession struct {
 	PID        int
+	SessionID  string
 	Kind       string
 	Status     string
 	WaitingFor string
 }
 
 func (s claudeSession) event() statusEvent {
-	e := statusEvent{Program: "claude"}
+	e := statusEvent{Program: "claude", Thread: s.SessionID}
 	switch s.Status {
 	case "busy":
 		e.State = "working"
@@ -95,7 +96,7 @@ func (w *workspace) pollClaudeSessions(ctx context.Context) {
 	w.mu.Lock()
 	panes := make(map[*tracked]uint64)
 	for _, t := range w.terms {
-		if t.claudeTTY != "" && !t.claudeReported {
+		if t.claudeTTY != "" && (!t.claudeReported || t.thread == "") {
 			panes[t] = t.term.Revision
 		}
 	}
@@ -111,8 +112,15 @@ func (w *workspace) pollClaudeSessions(ctx context.Context) {
 	defer w.mu.Unlock()
 	for t, rev := range panes {
 		e, ok := events[t.claudeTTY]
-		if !ok || w.terms[t.term.ID] != t || t.term.Revision != rev || t.claudeReported {
+		if !ok || w.terms[t.term.ID] != t || t.term.Revision != rev {
 			continue
+		}
+		if t.claudeReported {
+			// Keep the status reported by the interactive CLI.
+			if t.thread != "" || !threadUUID.MatchString(e.Thread) {
+				continue
+			}
+			e.State, e.Reason = t.term.State, t.term.Reason
 		}
 		e.Pane = t.term.ID
 		if w.applyEventLocked(e, false) {

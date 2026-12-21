@@ -67,7 +67,7 @@ func TestClaudeHookCommand(t *testing.T) {
 	}
 	defer c.Close()
 	cmd := exec.Command("sh", "-c", config.Hooks["UserPromptSubmit"][0].Hooks[0].Command)
-	cmd.Stdin = strings.NewReader(`{"hook_event_name":"UserPromptSubmit","prompt":"private prompt"}`)
+	cmd.Stdin = strings.NewReader(`{"hook_event_name":"UserPromptSubmit","session_id":"a6a4dbb3-823a-4679-a845-b70d7b52dd50","prompt":"private prompt"}`)
 	if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
 		t.Fatalf("hook output %q, error %v", out, err)
 	}
@@ -78,7 +78,7 @@ func TestClaudeHookCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	var event statusEvent
-	if err := json.Unmarshal(buf[:n], &event); err != nil || event != (statusEvent{Pane: "%7", State: "working", Program: "claude"}) || strings.Contains(string(buf[:n]), "private prompt") {
+	if err := json.Unmarshal(buf[:n], &event); err != nil || event != (statusEvent{Pane: "%7", State: "working", Program: "claude", Thread: "a6a4dbb3-823a-4679-a845-b70d7b52dd50"}) || strings.Contains(string(buf[:n]), "private prompt") {
 		t.Fatalf("unexpected status datagram %q", buf[:n])
 	}
 }

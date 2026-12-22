@@ -28,6 +28,9 @@ func TestMain(m *testing.M) {
 		}
 	}
 	if len(os.Args) > 1 && strings.HasPrefix(os.Args[1], "_") {
+		if os.Args[1] == "_test_cli" {
+			os.Args = os.Args[1:]
+		}
 		Main()
 		return
 	}
@@ -635,6 +638,20 @@ func TestLiveWorkspace(t *testing.T) {
 		tool("read_terminal", readArgs{ID: child.ID}, &view)
 		return strings.Contains(view.Text, "reply=yes")
 	})
+	// Attaching from a workspace pane makes tmux resize the workspace to fit
+	// inside itself. Reject it before a directory argument opens another pane.
+	cli := quote(p.exe) + " _test_cli"
+	for i, cmd := range []string{cli, "TMUX= TMUX_PANE= " + cli + " ."} {
+		tool("send_input", inputArgs{ID: child.ID, Text: cmd, Key: "Enter"}, nil)
+		eventually(func() bool {
+			view, _ := p.tm("capture-pane", "-p", "-t", child.ID)
+			return strings.Count(view, "already inside this Kowloon workspace") == i+1
+		})
+	}
+	tool("list_workspace", noArgs{}, &s)
+	if s.Active != child.ID || len(s.Terminals) != 2 || s.Width != 35 {
+		t.Fatalf("nested attach changed the workspace: %+v", s)
+	}
 	tool("select_terminal", termArgs{first}, nil)
 	// Simulate the documented Codex wire records in an inactive real terminal.
 	tool("send_input", inputArgs{ID: child.ID, Text: `sh -c 'printf "\033]7501;state=blocked:app=codex:kind=question\033\\"; read a; printf "\033]7501;state=done:app=codex\033\\"; sleep 1'`, Key: "Enter"}, nil)

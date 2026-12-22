@@ -128,8 +128,13 @@ func dispatch(args []string) error {
 			return err
 		}
 	}
-	if !*restart && !*detach && !term.IsTerminal(int(os.Stdin.Fd())) {
-		return errors.New("run kowloon in a terminal or use --detach")
+	if !*restart && !*detach {
+		if !term.IsTerminal(int(os.Stdin.Fd())) {
+			return errors.New("run kowloon in a terminal or use --detach")
+		}
+		if p.insideWorkspace() {
+			return errors.New("already inside this Kowloon workspace. To open a terminal in the current directory, run kowloon --detach .")
+		}
 	}
 	if err := start(p, path, *restart, *fresh); err != nil {
 		return err
@@ -142,8 +147,26 @@ func dispatch(args []string) error {
 	if err != nil {
 		return err
 	}
-	os.Unsetenv("TMUX")
 	return syscall.Exec(exe, append([]string{"tmux"}, p.tmArgs("attach-session", "-t", "kowloon")...), os.Environ())
+}
+
+// Match the terminal itself because a shell can clear TMUX or inherit it
+// from another server. A nested client resizes the workspace to its own pane.
+func (p runtimePaths) insideWorkspace() bool {
+	input, err := os.Stdin.Stat()
+	if err != nil {
+		return false
+	}
+	devices, err := p.tm("list-panes", "-s", "-t", "=kowloon", "-F", "#{pane_tty}")
+	if err != nil {
+		return false // No running workspace on first launch.
+	}
+	for device := range strings.SplitSeq(devices, "\n") {
+		if info, err := os.Stat(device); err == nil && os.SameFile(input, info) {
+			return true
+		}
+	}
+	return false
 }
 
 func lockWorkspace(p runtimePaths) (*os.File, error) {

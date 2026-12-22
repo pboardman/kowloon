@@ -133,7 +133,7 @@ func dispatch(args []string) error {
 			return errors.New("run kowloon in a terminal or use --detach")
 		}
 		if p.insideWorkspace() {
-			return errors.New("already inside this Kowloon workspace. To open a terminal in the current directory, run kowloon --detach .")
+			return errors.New("already inside this Kowloon workspace.")
 		}
 	}
 	if err := start(p, path, *restart, *fresh); err != nil {

@@ -645,7 +645,7 @@ func TestLiveWorkspace(t *testing.T) {
 		tool("send_input", inputArgs{ID: child.ID, Text: cmd, Key: "Enter"}, nil)
 		eventually(func() bool {
 			view, _ := p.tm("capture-pane", "-p", "-t", child.ID)
-			return strings.Count(view, "already inside this Kowloon workspace") == i+1
+			return strings.Count(view, "\nkowloon: already inside this Kowloon workspace.\n") == i+1
 		})
 	}
 	tool("list_workspace", noArgs{}, &s)

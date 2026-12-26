@@ -878,6 +878,36 @@ func TestLiveWorkspace(t *testing.T) {
 	if s.Active != homeID || slices.ContainsFunc(s.Terminals, func(term Terminal) bool { return slices.Contains(remove.ExpectedTerminals, term.ID) }) {
 		t.Fatal(s)
 	}
+	// The sidebar can stop a busy terminal after confirmation. The same
+	// worktree must still refuse removal through MCP.
+	tool("create_worktree", treeArgs{repo, "feature/busy"}, &worktree)
+	tool("send_input", inputArgs{ID: worktree.ID, Text: "sleep 60", Key: "Enter"}, nil)
+	eventually(func() bool {
+		view, _ := p.tm("capture-pane", "-p", "-t", side)
+		prog, _ := p.tm("display-message", "-p", "-t", worktree.ID, "#{pane_current_command}")
+		return prog == "sleep" && strings.Contains(view, "feature/busy")
+	})
+	remove.Path = worktree.Checkout.Path
+	remove.ExpectedTerminals = []string{worktree.ID}
+	if err := callRunning(p, "remove_worktree", remove); err == nil || !strings.Contains(err.Error(), "busy_terminals") {
+		t.Fatal("MCP must refuse a busy terminal", err)
+	}
+	if _, err := p.tm("send-keys", "-t", side, "Up", "m", "Down", "Down", "Enter"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(func() bool {
+		view, _ := p.tm("capture-pane", "-p", "-t", side)
+		return strings.Contains(view, "Stop running programs") && strings.Contains(view, "[y] Force remove")
+	})
+	if _, err := p.tm("send-keys", "-t", side, "y"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(func() bool {
+		tool("list_workspace", noArgs{}, &s)
+		_, err := os.Stat(remove.Path)
+		return os.IsNotExist(err) && s.Active == homeID && !slices.ContainsFunc(s.Terminals, func(term Terminal) bool { return term.ID == worktree.ID })
+	})
+
 	exitShell(homeID)
 	tool("list_workspace", noArgs{}, &s)
 	if s.Active != "" || len(s.Checkouts) != 0 {

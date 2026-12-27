@@ -192,13 +192,15 @@ func inTree(root, path string) bool {
 	return err == nil && filepath.IsLocal(rel)
 }
 
+func (i treeInspection) containsPendingPane(pane savedPane) bool {
+	return inTree(i.Path, pane.CWD) || inTree(i.Path, pane.AgentCWD)
+}
+
 // Query tmux directly. A normal workspace refresh can move focus, resize the
 // sidebar and save the session, none of which belongs in an inspection.
 func (w *workspace) inspectTerminalsLocked(i *treeInspection, closeIdle bool) error {
-	for _, pane := range w.pending {
-		if inTree(i.Path, pane.CWD) || inTree(i.Path, pane.AgentCWD) {
-			i.block("pending_terminal")
-		}
+	if slices.ContainsFunc(w.pending, i.containsPendingPane) {
+		i.block("pending_terminal")
 	}
 	if len(w.terms) == 0 {
 		return nil
@@ -301,11 +303,52 @@ func (w *workspace) removeTree(a removeTreeArgs) (removeTreeResult, error) {
 	if !i.SafeToRemove {
 		return out, nil
 	}
-	// Let Git enforce locks and cleanliness before disturbing any shells.
-	if _, err := git(i.repo, "worktree", "remove", "--", i.Path); err != nil {
+	out.Removed, err = w.removeCheckoutLocked(i, false)
+	if err != nil {
 		return out, err
 	}
-	out.Removed = true
+	if a.DeleteMergedBranch {
+		if err := i.deleteBranch(); err != nil {
+			return out, fmt.Errorf("worktree removed but branch deletion failed: %w", err)
+		}
+		out.BranchDeleted = true
+	}
+	return out, nil
+}
+
+// Only the sidebar can authorize force removal. If the target or the risks
+// change, show the updated confirmation before removing anything.
+func (w *workspace) removeTreeFromUI(shown treeInspection) (treeInspection, bool, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	i, err := w.inspectTreeLocked(inspectTreeArgs{Path: shown.Path, CloseIdleTerminals: true})
+	if err != nil {
+		return i, false, err
+	}
+	if i.repo != shown.repo || i.Branch != shown.Branch || i.Head != shown.Head ||
+		!slices.Equal(i.Terminals, shown.Terminals) || !slices.Equal(i.BusyTerminals, shown.BusyTerminals) ||
+		!slices.Equal(i.Blockers, shown.Blockers) {
+		return i, false, nil
+	}
+	removed, err := w.removeCheckoutLocked(i, !i.SafeToRemove)
+	return i, removed, err
+}
+
+func (w *workspace) removeCheckoutLocked(i treeInspection, force bool) (bool, error) {
+	args := []string{"worktree", "remove"}
+	if force {
+		args = append(args, "--force")
+		// Git requires a second --force to override an explicit lock.
+		if slices.Contains(i.Blockers, "locked") {
+			args = append(args, "--force")
+		}
+	}
+	if _, err := git(i.repo, append(args, "--", i.Path)...); err != nil {
+		return false, err
+	}
+	if force {
+		w.pending = slices.DeleteFunc(w.pending, i.containsPendingPane)
+	}
 	for dir := range w.cache {
 		if inTree(i.Path, dir) {
 			delete(w.cache, dir)
@@ -319,13 +362,7 @@ func (w *workspace) removeTree(a removeTreeArgs) (removeTreeResult, error) {
 		}
 	}
 	if err := errors.Join(cleanupErr, w.saveLocked()); err != nil {
-		return out, fmt.Errorf("worktree removed but cleanup failed: %w", err)
+		return true, fmt.Errorf("worktree removed but cleanup failed: %w", err)
 	}
-	if a.DeleteMergedBranch {
-		if err := i.deleteBranch(); err != nil {
-			return out, fmt.Errorf("worktree removed but branch deletion failed: %w", err)
-		}
-		out.BranchDeleted = true
-	}
-	return out, nil
+	return true, nil
 }

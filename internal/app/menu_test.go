@@ -98,13 +98,52 @@ func TestRemoveWorktreeAction(t *testing.T) {
 		t.Fatal(err)
 	}
 	u.key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
-	for range 2 {
-		view = ansi.Strip(u.View())
-		if !strings.Contains(view, "Untracked files present") || strings.Contains(view, removeTreeButton) {
-			t.Fatal(view)
+	view = ansi.Strip(u.View())
+	if !strings.Contains(view, "Delete untracked files") || !strings.Contains(view, "[y] Force remove") {
+		t.Fatal(view)
+	}
+	u.key(tea.KeyMsg{Type: tea.KeyEsc})
+	if _, err := os.Stat(filepath.Join(c.Path, "note")); err != nil {
+		t.Fatal("cancel lost the new file", err)
+	}
+	u.menu(r)
+	u.action(2)
+	u.key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	if _, err := os.Stat(c.Path); !os.IsNotExist(err) || u.mode != "" || u.notice != "" {
+		t.Fatal(err, u.mode, u.notice)
+	}
+}
+
+func TestForceRemoveWorktreeClick(t *testing.T) {
+	w, c, run := worktreeFixture(t)
+	w.width = 28
+	w.pending = []savedPane{{CWD: c.Path}, {CWD: c.Repo, AgentCWD: c.Path}, {CWD: c.Repo}}
+	for _, name := range []string{"staged", "local", "ignored"} {
+		if err := os.WriteFile(filepath.Join(c.Path, name), []byte("work"), 0600); err != nil {
+			t.Fatal(err)
 		}
-		u.key(tea.KeyMsg{Type: tea.KeyEsc})
-		u.menu(r)
-		u.action(2)
+	}
+	run(c.Path, "add", "staged")
+	if err := os.WriteFile(filepath.Join(c.Repo, ".git", "info", "exclude"), []byte("ignored\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run(c.Repo, "worktree", "lock", c.Path)
+	u := newUI(w)
+	u.menu(row{tree: c, path: c.Path})
+	u.action(2)
+	view := ansi.Strip(u.View())
+	for _, want := range []string{"Override the worktree lock", "Discard uncommitted changes", "Delete untracked files", "Delete ignored files", "Cancel pending restores", "[y] Force remove"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("missing %q in %s", want, view)
+		}
+	}
+	y := strings.Count(view[:strings.Index(view, "[y] Force remove")], "\n")
+	u.mouse(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 4, Y: y})
+	if _, err := os.Stat(c.Path); !os.IsNotExist(err) || u.notice != "" {
+		t.Fatal(err, u.notice)
+	}
+	run(c.Repo, "show-ref", "--verify", "refs/heads/"+c.Branch)
+	if len(w.pending) != 1 || w.pending[0].CWD != c.Repo || w.pending[0].AgentCWD != "" {
+		t.Fatal(w.pending)
 	}
 }
